@@ -110,3 +110,39 @@ class Upgrade(unittest.TestCase):
         self.assertFalse(book.grab().isNull())
         book.opened = True
         self.assertFalse(book.grab().isNull())
+
+    def test_full_proof(self):
+        import tempfile
+
+        d = generate(
+            dict(
+                defaults(),
+                cover="Hardcover",
+                kind="Four-line",
+                theme="River silk",
+                count=80,
+            ),
+            {"Preface": 8, "Back matter": 4},
+            {"Preface": 8, "Back matter": 4},
+        )
+        self.assertEqual(len(d["pages"]), 100)
+        spine_title(d, "Studio")
+        with tempfile.TemporaryDirectory() as temp:
+            for part in ["covers", "pages"]:
+                path = Path(temp) / (part + ".pdf")
+                Paint(d, {}, True).pdf(path, d[part])
+                with pikepdf.open(path) as pdf:
+                    self.assertFalse(pdf.check_pdf_syntax())
+                    self.assertEqual(len(pdf.pages), len(d[part]))
+                    for pg, source in zip(pdf.pages, d[part]):
+                        for axis, value in enumerate(size(d["config"], source)):
+                            self.assertAlmostEqual(
+                                float(pg.TrimBox[axis + 2] - pg.TrimBox[axis]) / PT,
+                                value,
+                                places=2,
+                            )
+                            self.assertAlmostEqual(
+                                float(pg.TrimBox[axis] - pg.BleedBox[axis]) / PT,
+                                3,
+                                places=2,
+                            )
