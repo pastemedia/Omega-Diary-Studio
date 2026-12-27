@@ -13,8 +13,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           architecture: x64
@@ -40,6 +40,7 @@ jobs:
         shell: pwsh
         run: |
           $setup = Resolve-Path "..\shared\downloads\Omega-Design-Studio-1.2-x64.exe"
+          Copy-Item -LiteralPath $setup -Destination "$env:GITHUB_WORKSPACE\Omega-Design-Studio-1.2-x64.exe"
           $proc = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($proc.ExitCode) { throw "Installer failed" }
           Set-Location "$env:LOCALAPPDATA\Programs\OmegaDesignStudio\runtime"
@@ -47,8 +48,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Regression tests failed" }
           .\python.exe -c "from main import *; app=QApplication([]); fonts(); w=Workspace(); w.show(); app.processEvents(); assert not w.grab().isNull(); w.close()"
           if ($LASTEXITCODE) { throw "Workspace launch failed" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Windows-x64-unsigned
-          path: ../shared/downloads/Omega-Design-Studio-1.2-x64.exe
+          path: Omega-Design-Studio-1.2-x64.exe
           if-no-files-found: error
