@@ -1,3 +1,4 @@
+import proofing
 from design_tools import Colours, visual_crop
 from setup_dialog import *
 import publishing, inks
@@ -667,6 +668,15 @@ class Studio(QMainWindow):
             except Exception as e:
                 QMessageBox.warning(self, "Studio", str(e))
 
+        action(
+            production, "Create proof package…", lambda: invoke(proofing.create_pack)
+        )
+        action(
+            production, "Verify proof package…", lambda: invoke(proofing.verify_pack)
+        )
+        action(
+            publish, "Compare calendar sources…", lambda: invoke(proofing.audit_dialog)
+        )
         action(production, "Assign ink or finish…", lambda: invoke(inks.assign))
         action(production, "Named separations PDF…", lambda: invoke(inks.export))
         action(production, "CMYK and ink coverage…", lambda: invoke(inks.channels))

@@ -39,17 +39,33 @@ jobs:
       - name: Install and test the bundled app
         shell: pwsh
         run: |
-          $setup = Resolve-Path "..\shared\downloads\Omega-Design-Studio-1.2-x64.exe"
-          Copy-Item -LiteralPath $setup -Destination "$env:GITHUB_WORKSPACE\Omega-Design-Studio-1.2-x64.exe"
+          $setup = Resolve-Path "..\shared\downloads\Omega-Design-Studio-1.3-x64.exe"
+          Copy-Item -LiteralPath $setup -Destination "$env:GITHUB_WORKSPACE\Omega-Design-Studio-1.3-x64.exe"
           $proc = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($proc.ExitCode) { throw "Installer failed" }
           Set-Location "$env:LOCALAPPDATA\Programs\OmegaDesignStudio\runtime"
+          # Test fixture only. No profile is bundled with the application.
+          $env:OMEGA_TEST_ICC = Join-Path $env:RUNNER_TEMP "test-cmyk.icc"
+          Invoke-WebRequest "https://raw.githubusercontent.com/ArtifexSoftware/ghostpdl/ghostpdl-10.03.1/iccprofiles/default_cmyk.icc" -OutFile $env:OMEGA_TEST_ICC
+          if ((Get-FileHash $env:OMEGA_TEST_ICC).Hash -ne "8472fa1493a024b800b67dee9424835ec0c41ab79490200ae8ec4a689fd1b9a9") { throw "Unexpected CMYK fixture" }
           .\python.exe -m unittest -v tests pro_tests studio_tests upgrade_tests
           if ($LASTEXITCODE) { throw "Regression tests failed" }
           .\python.exe -c "from main import *; app=QApplication([]); fonts(); w=Workspace(); w.show(); app.processEvents(); assert not w.grab().isNull(); w.close()"
           if ($LASTEXITCODE) { throw "Workspace launch failed" }
+      - name: Verify uninstall and unsigned build identity
+        shell: pwsh
+        run: |
+          $appDir = "$env:LOCALAPPDATA\Programs\OmegaDesignStudio"
+          $remove = Start-Process "$appDir\Uninstall.exe" -ArgumentList "/S" -Wait -PassThru
+          if ($remove.ExitCode) { throw "Uninstall failed" }
+          for ($i=0; ($i -lt 20) -and (Test-Path "$appDir\runtime\main.py"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$appDir\runtime\main.py") { throw "Runtime remains installed" }
+          $installer = "Omega-Design-Studio-1.3-x64.exe"
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
+          "$hash  $installer" | Set-Content -Encoding ascii "$installer.sha256"
+          "Built from $env:GITHUB_SHA with SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
         with:
           name: Windows-x64-unsigned
-          path: Omega-Design-Studio-1.2-x64.exe
+          path: Omega-Design-Studio-1.3-x64.exe*
           if-no-files-found: error

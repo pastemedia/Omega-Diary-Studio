@@ -180,3 +180,65 @@ class Upgrade(unittest.TestCase):
             self.assertFalse(s.timer.isActive())
             with self.assertRaises(sqlite3.ProgrammingError):
                 s.db.execute("SELECT * FROM library")
+
+    def test_date_reference(self):
+        import tempfile
+
+        d = generate(
+            dict(
+                defaults(),
+                kind="Daily",
+                period="Custom",
+                start="2028-01-01",
+                end="2028-01-03",
+                holidays={"2028-01-01": "New year", "2028-01-02": "Check"},
+            )
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            f = Path(temp) / "dates.csv"
+            f.write_text("date,en\n2028-01-01,New year\n2028-01-03,Event\n")
+            data = proofing.read_reference(f, ["en"])
+            self.assertEqual(
+                [r[1] for r in proofing.compare_dates(d, data, False)],
+                ["Match", "Missing reference", "Missing in project"],
+            )
+            with self.assertRaises(ValueError):
+                proofing.compare_dates(d, {"2000-01-01": "X"}, False)
+            f.write_text("date,label\n2028-01-01,A\n2028-01-01,B")
+            with self.assertRaises(ValueError):
+                proofing.read_reference(f, ["en"], True)
+
+    def test_trial_pack(self):
+        import tempfile
+
+        d = generate(dict(defaults(), kind="Four-line", count=16, cover="Hardcover"))
+        before = copy.deepcopy(d)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "test"
+            proofing.proof_pack(d, {}, root)
+            self.assertEqual(before, d)
+            self.assertFalse(proofing.check_pack(root))
+            with pikepdf.open(root / "fold-test.pdf") as pdf:
+                self.assertEqual(len(pdf.pages), 6)
+                self.assertFalse(pdf.check_pdf_syntax())
+            with self.assertRaises(FileExistsError):
+                proofing.proof_pack(d, {}, root)
+            (root / "case-template.pdf").write_bytes(b"changed")
+            self.assertIn("case-template.pdf", proofing.check_pack(root)[0])
+
+    def test_press_pack(self):
+        import tempfile
+
+        fixture = Path(
+            os.environ.get(
+                "OMEGA_TEST_ICC", "/usr/share/color/icc/ghostscript/default_cmyk.icc"
+            )
+        )
+        if not fixture.is_file():
+            self.skipTest("Set OMEGA_TEST_ICC")
+        d = generate(dict(defaults(), kind="Grid", count=16))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "candidate"
+            proofing.proof_pack(d, {"press.icc": fixture.read_bytes()}, root, "PDF/X-4")
+            self.assertFalse(proofing.check_pack(root))
+            self.assertFalse(verify_export(root / "covers.pdf", d, "covers"))
