@@ -6,7 +6,10 @@ def problem(*args):
     log = Path(os.environ["LOCALAPPDATA"]) / "Omega-Design-Studio-error.txt"
     log.write_text("".join(traceback.format_exception(*args)), encoding="utf8")
     ctypes.windll.user32.MessageBoxW(
-        None, "An error occurred. Details saved to " + str(log), "Omega Design Studio", 16
+        None,
+        "An error occurred. Details saved to " + str(log),
+        "Omega Design Studio",
+        16,
     )
 
 

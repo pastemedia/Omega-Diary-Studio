@@ -548,6 +548,16 @@ def preflight(d, assets, mode="Both"):
         warnings.add("Bleed below 3 mm")
     if "press.icc" not in assets:
         warnings.add("Generic CMYK conversion • no printer profile selected")
+    if mode != "covers":
+        warnings.update(calendar_checks(d))
+    if c["cover"] == "Hardcover":
+        if c["boardH"] < c["h"] or c["boardW"] + c["hinge"] < c["w"]:
+            warnings.add("Cover boards too small for trim")
+        if c["turn"] < 10 or c["hinge"] < 4:
+            warnings.add("Confirm short turn-in or hinge with binder")
+    binding = d.get("layout", {}).get("bindingMethod", "")
+    if binding in ("Spiral", "Wire-O") and c["margin"] + c["gutter"] < 9:
+        warnings.add("Allow 9 mm or more at the punched edge")
     families = set(QFontDatabase.families())
     for i, page in enumerate(d["pages"] + d["covers"] if mode == "Both" else d[mode]):
         w, h = size(c, page)
@@ -601,6 +611,31 @@ def preflight(d, assets, mode="Both"):
                 warnings.add(f"{i+1} {page['name']} • Text clipped at trim")
             elif not trim.adjusted(-b, -b, b, b).contains(r) and not r.contains(trim):
                 warnings.add(f"{i+1} {page['name']} • Artwork extends beyond bleed")
+            if o["kind"] in ("Text", "Code", "Calendar", "Cells") and trim.contains(r):
+                m = c["margin"] * S
+                gutter = 0 if "w" in page else c["gutter"] * S
+                left = gutter if page.get("folio", i + 1) % 2 else 0
+                safe = trim.adjusted(
+                    m + left - 0.01, m - 0.01, -m - gutter + left + 0.01, -m + 0.01
+                )
+                if not safe.contains(r):
+                    warnings.add(f"{i+1} {page['name']} • Outside safe margin")
+            if o.get("weight", 1) < 0.08 or o.get("minorWeight", 1) < 0.08:
+                warnings.add(f"{page['name']} • Fine stroke under 0.08 mm")
+            colour = o.get("colour", "")
+            if colour.startswith("cmyk "):
+                values = list(map(float, colour.split()[1:]))
+                if sum(values) > 300:
+                    warnings.add(f"{page['name']} • Ink exceeds 300%")
+                if (
+                    o["kind"] == "Text"
+                    and values[-1] >= 90
+                    and sum(values[:3])
+                    and o["size"] <= 12
+                ):
+                    warnings.add(
+                        f"{page['name']} • Small rich black text, consider pure K"
+                    )
             if not r.intersects(trim):
                 msg = "Object outside trim"
             if msg:

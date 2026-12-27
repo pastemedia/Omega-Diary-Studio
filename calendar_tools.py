@@ -34,6 +34,14 @@ def groups(c):
                 else 1
             )
         )
+        if (
+            kind == "Daily"
+            and c.get("dividers")
+            and n == 2
+            and i + 1 < len(days)
+            and days[i].month != days[i + 1].month
+        ):
+            n = 1
         yield days[i : i + n], n
         i += n
 

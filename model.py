@@ -305,6 +305,7 @@ def generate_content(c):
                         ),
                     ],
                 )
+                pages[-1]["dividerKey"] = d.strftime("%Y-%m")
             parts = [week[:4], week[4:]] if k == "Week spread" else [week]
             for idx, part in enumerate(parts):
                 a = []
@@ -409,6 +410,10 @@ def generate_content(c):
                     next((d.isoformat() for d in part if d), "Notes"),
                     a or [lines(0, h - 8)],
                 )
+                pages[-1]["dates"] = [day.isoformat() for day in part if day]
+            if k == "Week spread":
+                pages[-2]["spreadSide"] = "left"
+                pages[-1]["spreadSide"] = "right"
         for j, (label, num) in enumerate(index_entries):
             pitch = (h - 23) / len(index_entries)
             pages[0]["items"].append(
@@ -421,6 +426,7 @@ def generate_content(c):
                     min(11, pitch * 1.5),
                 )
             )
+            pages[0]["items"][-1]["indexKey"] = pages[num - 1]["dividerKey"]
     elif k == "Monthly":
         for yr, i in months(c):
             add(
@@ -669,6 +675,55 @@ def validate_sections(d):
         raise ValueError("Check section order.")
 
 
+def refresh_index(d):
+    import re
+
+    refs = {p["dividerKey"]: p["folio"] for p in d["pages"] if p.get("dividerKey")}
+    for p in d["pages"]:
+        for o in p["items"]:
+            if "indexKey" in o:
+                number = str(refs.get(o["indexKey"], "—"))
+                o["text"] = re.sub(r"(?:[0-9]+|—)$", number, o["text"])
+
+
+def calendar_checks(d):
+    c = d["config"]
+    pages = [p for p in d["pages"] if p.get("section") == "Main"]
+    if c["kind"] not in KINDS[:4]:
+        return
+    if not any("dates" in p for p in pages):
+        yield "Legacy diary • verify dates and contents manually"
+        return
+    from collections import Counter
+
+    first, last = interval(c)
+    expected = {
+        (first + dt.timedelta(days=i)).isoformat()
+        for i in range((last - first).days + 1)
+    }
+    seq = [x for p in pages for x in p.get("dates", [])]
+    counts = Counter(seq)
+    for title, values in [
+        ("Missing", expected - counts.keys()),
+        ("Duplicate", [x for x in counts if counts[x] > 1]),
+        ("Outside range", counts.keys() - expected),
+    ]:
+        if values:
+            yield f"{title} diary dates ({len(values)}) • " + ", ".join(
+                sorted(values)[:8]
+            )
+    if seq != sorted(seq):
+        yield "Diary pages out of chronological order"
+    dividers = [p["dividerKey"] for p in pages if p.get("dividerKey")]
+    for p in pages:
+        side = p.get("spreadSide")
+        if side and (side == "left") != (p["folio"] % 2 == 0):
+            yield f"Week spread misplaced • {p['folio']}"
+        for o in p["items"]:
+            if "indexKey" in o and dividers.count(o["indexKey"]) != 1:
+                yield "Missing or duplicate divider • " + o["indexKey"]
+
+
 def rebind(d, requested=None):
     # Only empty, automatically added tail pages are expendable.
     groups = {s: [] for s in SECTIONS}
@@ -708,6 +763,7 @@ def rebind(d, requested=None):
         result.extend(group)
     d["pages"][:] = result
     validate_sections(d)
+    refresh_index(d)
     c = d["config"]
     if c.get("calipers"):
         c["computedSpine"] = round(

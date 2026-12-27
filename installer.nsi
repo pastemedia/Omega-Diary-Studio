@@ -2,7 +2,7 @@ Unicode True
 !include "x64.nsh"
 !include "MUI2.nsh"
 Name "Omega Design Studio"
-OutFile "../shared/downloads/Omega-Design-Studio-1.1-x64.exe"
+OutFile "../shared/downloads/Omega-Design-Studio-1.2-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\OmegaDesignStudio"
 RequestExecutionLevel user
 SetCompressor zlib
@@ -24,7 +24,7 @@ Section
   SetOutPath "$INSTDIR\runtime"
   File /r "${RUNTIME}\*"
   File "design_tools.py" "calendar_tools.py" "publishing.py" "pressroom.py" "inks.py" "launch.py" "main.py" "studio_tools.py" "production.py" "festivals.json" "setup_dialog.py" "render.py" "model.py" "labels.json" "README.txt" "NOTICE.txt" "Omega.ico"
-  File "validate-windows.cmd" "tests.py" "pro_tests.py" "studio_tests.py"
+  File "validate-windows.cmd" "tests.py" "pro_tests.py" "studio_tests.py" "upgrade_tests.py"
   File /r "fonts" "licenses"
   CreateShortCut "$DESKTOP\Omega Design Studio.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\runtime\launch.py"' "$INSTDIR\runtime\Omega.ico"
   CreateShortCut "$SMPROGRAMS\Omega Design Studio.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\runtime\launch.py"' "$INSTDIR\runtime\Omega.ico"

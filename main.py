@@ -1429,6 +1429,21 @@ class Studio(QMainWindow):
         report = QPlainTextEdit("\n".join(issues) or "No issues detected.")
         report.setReadOnly(True)
         l.addWidget(report)
+
+        def save_report():
+            path = QFileDialog.getSaveFileName(
+                dialog, "Save report", "preflight.txt", "Text (*.txt)"
+            )[0]
+            if path:
+                try:
+                    Path(path).write_text(
+                        section_summary(self.doc) + "\n" + report.toPlainText(),
+                        encoding="utf8",
+                    )
+                except OSError as e:
+                    QMessageBox.warning(dialog, "Report", str(e))
+
+        l.addWidget(button("Save report…", save_report))
         l.addWidget(button("Close", dialog.accept))
         dialog.exec()
 

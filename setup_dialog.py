@@ -219,6 +219,23 @@ class Setup(QDialog):
                     800,
                     3,
                 )
+            self.auto_board = check("Follow trim (+3 mm width, +6 mm height)", True)
+            self.form.addRow(self.auto_board)
+
+            def boards():
+                auto = self.auto_board.isChecked()
+                for key, axis, extra in [("boardW", "w", 3), ("boardH", "h", 6)]:
+                    field = self.fields[key]
+                    field.setMaximum(810)
+                    field.setEnabled(not auto)
+                    if auto:
+                        field.setValue(self.fields[axis].value() * self.factor + extra)
+
+            self.auto_board.toggled.connect(boards)
+            for key in ("w", "h"):
+                self.fields[key].valueChanged.connect(boards)
+            self.adjust_boards = boards
+            boards()
             self.form.addRow(
                 QLabel(
                     "Automatic spine = sheets × sheet thickness.\nCheck against a bound sample before production."
@@ -336,6 +353,7 @@ class Setup(QDialog):
             )
             f.setValue(v / factor)
         self.factor = factor
+        self.adjust_boards()
 
     def dimensions(self, w, h):
         self.fields["w"].setValue(w / self.factor)
@@ -386,6 +404,14 @@ class Setup(QDialog):
                 )
                 if k in ["w", "h", "margin", "gutter", "bleed"]:
                     c[k] = round(c[k] * self.factor, 4)
+            if (
+                not self.insert
+                and c["cover"] == "Hardcover"
+                and (c["boardW"] < c["w"] - c["hinge"] or c["boardH"] < c["h"])
+            ):
+                raise ValueError(
+                    "Board dimensions are too small for the page trim and hinge."
+                )
             c["school"] = self.school.text().strip()
             c["kind"] = KINDS[self.fields["kind"].currentIndex()]
             if c["kind"] in RULE_NAMES:
