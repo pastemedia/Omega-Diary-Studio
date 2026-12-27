@@ -50,7 +50,8 @@ def ruling_defaults(k):
         rulingVersion=1,
         xPitch={"Engineering": 10.0, "Log": 40.0, "SemiLog": 40.0}.get(k, 5.0),
         xWeight=0.16,
-        offsets="0,2,5",
+        lineColours="",
+        offsets="0,2,4,6,8" if k == "Music" else "0,2,5",
         spacing={
             "Music": 18,
             "Hindi": 12,
@@ -94,6 +95,11 @@ KINDS = [
     "Cornell",
     "Meeting notes",
     "Corporate",
+    "Habit tracker",
+    "Goal planner",
+    "Science record",
+    "Monthly review",
+    "Yearly review",
 ]
 COVERS = ["Separate", "Wraparound", "Hardcover"]
 INK = "#18394a"
@@ -236,6 +242,44 @@ def make_covers(c, n):
             )
         pages.append(page(name, items, w=w, h=h, guides=g))
     return pages
+
+
+def spine_title(d, caption):
+    cover = d["covers"][0]
+    g = cover["guides"]
+    obj = next((o for o in cover["items"] if o.get("spineTitle")), None)
+    if not caption:
+        if obj:
+            cover["items"].remove(obj)
+        return
+    if not g:
+        raise ValueError("Choose a wraparound or hardcover project.")
+    thickness = g[3] - g[2]
+    if thickness < 4:
+        raise ValueError("Spine must be at least 4 mm wide for lettering.")
+    length = (cover["h"] - 2 * g[0]) * 0.80
+    height = thickness - 2
+    if obj is None:
+        obj = text(
+            caption,
+            0,
+            0,
+            length,
+            height,
+            min(16, height * 1.9),
+            "#ffffff",
+            True,
+            "Center",
+        )
+        obj.update(spineTitle=True, autoFit=True, angle=90, layerName="Spine title")
+        cover["items"].append(obj)
+    obj.update(
+        text=caption,
+        w=length,
+        h=height,
+        x=(g[2] + g[3] - length) / 2,
+        y=(cover["h"] - height) / 2,
+    )
 
 
 def numerals(value, c):
@@ -545,6 +589,94 @@ def generate_content(c):
                                 "Center",
                             )
                         )
+            elif k == "Habit tracker":
+                a = [heading(k)]
+                for ix, (begin, count) in enumerate([(1, 16), (17, 15)]):
+                    y = m + 15 + ix * (h - 24) / 2
+                    col = w / 20
+                    a.append(
+                        box(
+                            "Table",
+                            m + 4 * col,
+                            y,
+                            col * count,
+                            (h - 30) / 2,
+                            spacing=7,
+                            rows=10,
+                            cols=count,
+                            colour=RULE,
+                            weight=0.15,
+                        )
+                    )
+                    for z in range(count):
+                        a.append(
+                            dict(
+                                text(
+                                    str(begin + z),
+                                    m + (4 + z) * col,
+                                    y,
+                                    col,
+                                    (h - 30) / 20,
+                                    8,
+                                    ACC,
+                                    True,
+                                    "Center",
+                                ),
+                                autoFit=True,
+                            )
+                        )
+                    for z in range(1, 10):
+                        a.append(
+                            box(
+                                "Line",
+                                m,
+                                y + (z + 1) * (h - 30) / 20 - 0.5,
+                                4 * col,
+                                1,
+                                weight=0.15,
+                                colour=RULE,
+                            )
+                        )
+            elif k in (
+                "Science record",
+                "Goal planner",
+                "Monthly review",
+                "Yearly review",
+            ):
+                headings = {
+                    "Science record": [
+                        "Experiment and date",
+                        "Aim and apparatus",
+                        "Observations",
+                        "Result and signature",
+                    ],
+                    "Goal planner": [
+                        "Goal and deadline",
+                        "Milestones",
+                        "Next actions",
+                        "Progress",
+                    ],
+                    "Monthly review": [
+                        "Month and priorities",
+                        "Highlights",
+                        "Lessons",
+                        "Next month",
+                    ],
+                    "Yearly review": [
+                        "Year and intentions",
+                        "Achievements",
+                        "Challenges",
+                        "Plans for next year",
+                    ],
+                }[k]
+                a = [heading(k)]
+                for i, name in enumerate(headings):
+                    z = 14 + i * (h - 22) / 4
+                    a.append(
+                        dict(text(name, m, m + z, w, 5, 10, ACC, True), autoFit=True)
+                    )
+                    if (h - 22) / 4 > 6:
+                        a.append(lines(z + 6, z + (h - 22) / 4))
             elif k == "Cornell":
                 a = [
                     lines(0, h - 8),
@@ -839,6 +971,12 @@ def rebind(d, requested=None):
             elif o["w"] >= cover["w"]:
                 o["w"] += delta
         cover.update(w=w, guides=g)
+        for o in cover["items"]:
+            if o.get("spineTitle"):
+                if g and g[3] - g[2] >= 4:
+                    spine_title(d, o["text"])
+                else:
+                    o["hidden"] = True
 
 
 def generate(c, requested=None, units=None):
@@ -854,6 +992,12 @@ def generate(c, requested=None, units=None):
 
 
 THEMES = {
+    "Terraces": ("Science record", "153c3f", "ffdb92", "649f8a", "ridge"),
+    "Sun dial": ("Yearly review", "452438", "f5cc89", "af625c", "rays"),
+    "River silk": ("Monthly review", "102b4c", "edf2dc", "5496af", "waves"),
+    "Inlay": ("Goal planner", "362343", "ffd8a1", "b67799", "diamond"),
+    "Forest": ("Habit tracker", "122e29", "e8d9a4", "569580", "forest"),
+    "Atlas": ("Four-line", "302a56", "ffd29e", "938bca", "atlas"),
     "Meridian": ("Daily", "142d42", "edb46b", "38758a", "orbit"),
     "Tea garden": ("Weekly", "103b34", "d5de94", "397962", "leaf"),
     "Afterglow": ("Week spread", "51213e", "ffbb83", "dc606c", "horizon"),
@@ -896,7 +1040,96 @@ def decorate(d, theme):
                     box(kind, x + a * u, b * h, w * u, v * h, colour=color, **extra)
                 )
 
-            if design == "frame":
+            if design == "ridge":
+                for j in range(5):
+                    pts = [
+                        [
+                            i / 24,
+                            0.45
+                            + 0.18 * math.cos(i * 0.6 + j)
+                            + 0.11 * math.sin(i * 0.9 - j),
+                        ]
+                        for i in range(25)
+                    ] + [[1, 1], [0, 1]]
+                    shape(
+                        "Path",
+                        0.02,
+                        0.66 + j * 0.048,
+                        0.96,
+                        0.125,
+                        light if j == 0 else mid if j % 2 else base,
+                        points=pts,
+                        filled=True,
+                        weight=0.1,
+                    )
+            elif design == "rays":
+                for j in range(36):
+                    t = math.pi * j / 18
+                    shape(
+                        "Rectangle",
+                        0.497 + 0.125 * math.sin(t),
+                        0.19 - (0.125 * math.cos(t) + 0.04) * u / h,
+                        0.006,
+                        0.08 * u / h,
+                        light if j % 3 else mid,
+                    )
+                    art[-1]["angle"] = j * 10
+            elif design == "waves":
+                for j in range(12):
+                    pts = [
+                        [i / 64, 0.5 + 0.45 * math.sin(i / 9 + j / 8)]
+                        for i in range(65)
+                    ]
+                    shape(
+                        "Path",
+                        0.07,
+                        0.71 + j * 0.012,
+                        0.86,
+                        0.09,
+                        mid if j % 4 else light,
+                        points=pts,
+                        filled=False,
+                        weight=0.35,
+                    )
+            elif design == "diamond":
+                for j in range(5):
+                    side = 0.21 - j * 0.035
+                    shape(
+                        "Border",
+                        0.5 - side / 2,
+                        0.18 - side * u / h / 2,
+                        side,
+                        side * u / h,
+                        mid if j % 2 else light,
+                        weight=0.5,
+                    )
+                    art[-1]["angle"] = 45
+            elif design == "forest":
+                for j in range(9):
+                    height = 0.1 + 0.11 * math.sin(j * 0.85) ** 2
+                    shape(
+                        "Path",
+                        0.05 + j * 0.1,
+                        0.94 - height,
+                        0.1,
+                        height,
+                        light if j % 3 == 0 else mid,
+                        points=[[0, 1], [0.5, 0], [1, 1]],
+                        filled=True,
+                        weight=0.1,
+                    )
+            elif design == "atlas":
+                for j in range(9):
+                    shape(
+                        "Border",
+                        0.1 + j * 0.014,
+                        0.07 + j * 0.011,
+                        0.8 - j * 0.028,
+                        0.85 - j * 0.022,
+                        light if j % 4 == 0 else mid,
+                        weight=0.18,
+                    )
+            elif design == "frame":
                 for inset in [0.055, 0.072]:
                     shape(
                         "Border",

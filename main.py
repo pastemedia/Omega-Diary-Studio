@@ -639,6 +639,7 @@ class Studio(QMainWindow):
                 "",
                 k in ["Interior PDF", "Cover PDF"],
             )
+        action(add, "Spine title…", self.spine_caption)
         self.baseline = action(edit, "Baseline grid…", self.set_baseline)
         self.guides = check("Guides", True)
         self.smart = check("Smart align", True)
@@ -1309,6 +1310,10 @@ class Studio(QMainWindow):
         batch = check("Change all unlocked interior patterns of this type", False)
         batch.setVisible(target is not None and self.mode.currentIndex() == 0)
         layout.addWidget(batch)
+        scope = combo(["Both sides", "Even • left", "Odd • right"])
+        scope.setVisible(False)
+        batch.toggled.connect(scope.setVisible)
+        layout.addWidget(scope)
 
         def apply():
             try:
@@ -1316,7 +1321,7 @@ class Studio(QMainWindow):
             except ValueError as e:
                 QMessageBox.warning(dialog, "Ruling", str(e))
                 return
-            self.apply_ruling(target, style, batch.isChecked())
+            self.apply_ruling(target, style, batch.isChecked(), scope.currentIndex())
             dialog.accept()
 
         layout.addWidget(
@@ -1327,7 +1332,7 @@ class Studio(QMainWindow):
         )
         dialog.exec()
 
-    def apply_ruling(self, target, style, batch):
+    def apply_ruling(self, target, style, batch, side=0):
         c = self.doc["config"]
         if target is None:
             w, h = size(c, self.page)
@@ -1342,10 +1347,12 @@ class Studio(QMainWindow):
         if batch:
             original = target["kind"]
             for page in self.doc["pages"]:
+                if side and page["folio"] % 2 != side - 1:
+                    continue
                 for o in page["items"]:
                     if o["kind"] == original and not o["locked"]:
                         o.update(style)
-            if c["kind"] == original:
+            if not side and c["kind"] == original:
                 c.update(
                     kind=style["kind"],
                     ruling=style.copy(),
@@ -1488,6 +1495,23 @@ class Studio(QMainWindow):
             o["layerName"] = name.strip()
         self.change([] if o.get("hidden") else [i])
         self.layers.setCurrentRow(row)
+
+    def spine_caption(self):
+        current = next(
+            (o["text"] for o in self.doc["covers"][0]["items"] if o.get("spineTitle")),
+            self.doc["config"]["title"],
+        )
+        caption, ok = QInputDialog.getText(
+            self, "Spine title", "Text (empty removes title)", text=current
+        )
+        if ok:
+            try:
+                spine_title(self.doc, caption)
+            except ValueError as e:
+                return QMessageBox.warning(self, "Spine", str(e))
+            self.mode.setCurrentIndex(1)
+            self.pages(0)
+            self.commit()
 
     def set_baseline(self):
         c = self.doc["config"]

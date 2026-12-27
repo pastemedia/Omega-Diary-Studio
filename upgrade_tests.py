@@ -78,3 +78,19 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(b["pages"][4]["items"][0]["x"], 23)
         self.assertEqual(b["pages"][4]["items"][-1]["text"], "Logo")
         self.assertEqual(b["pages"][4]["dates"], ["2029-01-01"])
+
+    def test_cover_ruling(self):
+        d = generate(dict(defaults(), kind="Four-line", theme="Forest", count=160))
+        spine_title(d, "My writing")
+        d["pages"].insert(4, page("Extra"))
+        rebind(d)
+        cover = d["covers"][0]
+        title = cover["items"][-1]
+        self.assertAlmostEqual(title["x"] + title["w"] / 2, cover["w"] / 2)
+        panel = RulePanel(ruling_defaults("Four-line"))
+        panel.inputs["lineColours"].setText("#a00,#00b,#00b,#a00")
+        self.assertTrue(panel.values()["lineColours"])
+        panel.reset(ruling_defaults("Graph"))
+        panel.presets.setCurrentIndex(1)
+        panel.load_rule()
+        self.assertEqual(panel.values()["spacing"] / panel.values()["divisions"], 2)

@@ -189,7 +189,11 @@ class Paint:
 
         if k in ("Music", "Hindi", "Custom"):
             offsets = (
-                [0, 2, 4, 6, 8]
+                (
+                    list(map(float, o["offsets"].split(",")))
+                    if o.get("offsets") != "0,2,5"
+                    else [0, 2, 4, 6, 8]
+                )
                 if k == "Music"
                 else (
                     [0, 2, 6, 8]
@@ -289,6 +293,11 @@ class Paint:
                         )
             return
         count = GROUPS.get(k, 1)
+        colours = [
+            self.col(x.strip())
+            for x in o.get("lineColours", "").split(",")
+            if x.strip()
+        ]
         gap = o["gap"] * S
         repeat = max(pitch, (count - 1) * gap + sw)
         groups = max(0, int((h - sw - (count - 1) * gap) // repeat) + 1)
@@ -297,7 +306,7 @@ class Paint:
                 z = inset + j * repeat + i * gap
                 outer = k == "Four-line" and i in (0, 3)
                 pen(
-                    accent if outer else main,
+                    colours[i] if len(colours) == count else accent if outer else main,
                     sw,
                     k == "Dashed" or (k == "Primary" and i == 1),
                 )

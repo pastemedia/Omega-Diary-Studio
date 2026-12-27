@@ -209,6 +209,8 @@ class Setup(QDialog):
             c.setdefault("theme", "Classic")
             self.choice("theme", "Design collection", ["Classic", *THEMES])
             self.choice("cover", "Construction", COVERS)
+            self.spineText = QLineEdit()
+            self.form.addRow("Spine title (optional)", self.spineText)
             for key, title in [
                 ("stock", "Sheet thickness (mm)"),
                 ("spine", "Spine (mm) • 0 for auto"),
@@ -474,6 +476,8 @@ class Setup(QDialog):
                 if self.insert
                 else generate(c, *self.sections.values())
             )
+            if not self.insert and self.spineText.text().strip():
+                spine_title(self.doc, self.spineText.text().strip())
             self.accept()
         except Exception as e:
             QMessageBox.warning(self, "Check settings", str(e))
@@ -511,6 +515,11 @@ class RulePanel(QWidget):
                 self.labels[key],
                 row(field, button("Choose…", lambda key=key: self.pick(key))),
             )
+        self.inputs["lineColours"] = QLineEdit()
+        self.inputs["lineColours"].setPlaceholderText("#bc4455,#4685ac,#4685ac,#bc4455")
+        self.inputs["lineColours"].textChanged.connect(self.preview)
+        self.labels["lineColours"] = QLabel("Optional ink per line")
+        self.form.addRow(self.labels["lineColours"], self.inputs["lineColours"])
         self.inputs["offsets"] = QLineEdit()
         self.inputs["offsets"].textChanged.connect(self.preview)
         self.labels["offsets"] = QLabel("Offsets in mm")
@@ -526,7 +535,57 @@ class RulePanel(QWidget):
         self.kind.activated.connect(
             lambda i: self.reset(ruling_defaults(list(RULE_NAMES)[i]))
         )
+        self.settings = QSettings("Omega", "Ruling presets")
+        self.presets = combo([])
+        self.form.addRow(
+            row(
+                self.presets,
+                button("Load", self.load_rule),
+                button("Save preset…", self.store_rule),
+            )
+        )
         self.reset(initial)
+
+    def presets_for(self, k):
+        rules = {
+            "Graph": {
+                f"{i} mm cells": dict(spacing=i * 5, divisions=5) for i in [1, 2, 5, 10]
+            },
+            "Four-line": {
+                "Nursery": dict(spacing=24, gap=5),
+                "Standard": dict(spacing=15, gap=3),
+            },
+            "Double": {
+                "Wide": dict(spacing=14, gap=6),
+                "Narrow": dict(spacing=9, gap=3),
+            },
+            "Music": {
+                "Piano pair": dict(spacing=32, offsets="0,2,4,6,8,15,17,19,21,23"),
+                "Large staff": dict(spacing=20, offsets="0,3,6,9,12"),
+            },
+        }
+        return {**rules.get(k, {}), **json.loads(self.settings.value(k, "{}"))}
+
+    def load_rule(self):
+        k = list(RULE_NAMES)[self.kind.currentIndex()]
+        name = self.presets.currentText()
+        if name:
+            self.reset(dict(ruling_defaults(k), **self.presets_for(k)[name]))
+
+    def store_rule(self):
+        try:
+            rule = self.values()
+        except ValueError as e:
+            return QMessageBox.warning(self, "Ruling", str(e))
+        name, ok = QInputDialog.getText(self, "Save preset", "Name")
+        if not ok or not name.strip():
+            return
+        k = rule["kind"]
+        saved = json.loads(self.settings.value(k, "{}"))
+        saved[name] = rule
+        self.settings.setValue(k, json.dumps(saved))
+        self.reset(rule)
+        self.presets.setCurrentText(name)
 
     def pick(self, key):
         field = self.inputs[key]
@@ -538,6 +597,10 @@ class RulePanel(QWidget):
         self.updating = True
         k = initial["kind"]
         style = ruling_defaults(k)
+        self.presets.clear()
+        self.presets.addItems(list(self.presets_for(k)))
+        if k == "Music":
+            style["offsets"] = "0,2,4,6,8"
         if "spacing" in initial and not initial.get("rulingVersion"):
             style.update(
                 spacing=initial["spacing"],
@@ -573,7 +636,8 @@ class RulePanel(QWidget):
             {"Graph": "Minor lines", "Margin": "Margin colour"}.get(k, "Outer lines")
         )
         for key, visible in dict(
-            offsets=k == "Custom",
+            lineColours=k in GROUPS,
+            offsets=k in ("Custom", "Music"),
             xPitch=k in ["Geometry", "Engineering", "Log", "SemiLog"],
             xWeight=k
             in ["Geometry", "Engineering", "Log", "SemiLog", "Cashbook", "Ledger"],
@@ -603,7 +667,15 @@ class RulePanel(QWidget):
             style[key] = (
                 field.text().strip() if isinstance(field, QLineEdit) else field.value()
             )
-        if k == "Custom":
+        if k in GROUPS and style["lineColours"]:
+            colours = style["lineColours"].split(",")
+            if len(colours) != GROUPS[k] or not all(
+                QColor(x.strip()).isValid() for x in colours
+            ):
+                raise ValueError(
+                    f"Enter {GROUPS[k]} comma-separated colours or leave blank."
+                )
+        if k in ("Custom", "Music"):
             values = [float(x) for x in style["offsets"].split(",")]
             if not all(0 <= x < style["spacing"] for x in values) or len(values) > 40:
                 raise ValueError("Use comma-separated offsets below the repeat pitch.")
