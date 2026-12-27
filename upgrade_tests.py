@@ -290,3 +290,150 @@ class Upgrade(unittest.TestCase):
         self.assertEqual([r["withinTolerance"] for r in rows], [True, False])
         with self.assertRaises(ValueError):
             proofing.evaluate_measurements({"width": 100}, {"width": -1}, 0.5)
+
+
+from unittest.mock import patch
+import tempfile
+import os
+
+
+class ProjectSafety(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.path = self.root / "diary.omega"
+        save(self.path, generate(dict(defaults(), kind="Grid", count=16)), {})
+        self.s = Studio(self.root)
+        self.addCleanup(self.cleanup_editor, self.s)
+        self.s.read(str(self.path))
+        self.s.doc["config"]["title"] = "local"
+        self.s.dirty = True
+
+    def cleanup_editor(self, s):
+        s.dirty = False
+        s.close()
+
+    def test_alias(self):
+        alias = self.root / "link.omega"
+        os.link(self.path, alias)
+        host = QTabWidget()
+        host.addTab(self.s, "Diary")
+        other = Studio(self.root)
+        host.addTab(other, "Home")
+        self.s.host = other.host = host
+        try:
+            host.setCurrentWidget(other)
+            other.read(alias)
+            self.assertIs(host.currentWidget(), self.s)
+            self.assertTrue(self.s.dirty)
+            self.assertEqual(self.s.doc["config"]["title"], "local")
+            other.start(*load(self.path))
+            with patch.object(
+                QFileDialog, "getSaveFileName", return_value=(str(alias), "")
+            ), patch.object(QMessageBox, "warning") as warning:
+                self.assertFalse(other.write(True))
+                self.assertEqual(warning.call_args.args[1], "Already open")
+                self.assertTrue(other.dirty)
+        finally:
+            self.cleanup_editor(other)
+            self.s.setParent(None)
+            self.s.host = None
+
+    def test_conflicting_save(self):
+        s = self.s
+        s.backup()
+        original = self.path.read_bytes()
+        self.path.write_bytes(b"external")
+        with patch.object(s, "conflict", return_value="cancel"):
+            self.assertFalse(s.write())
+        self.assertTrue(s.dirty and s.recovery.exists())
+        self.assertEqual(self.path.read_bytes(), b"external")
+        dest = self.root / "copy.omega"
+        with patch.object(s, "conflict", return_value="as"), patch.object(
+            QFileDialog, "getSaveFileName", return_value=(str(dest.with_suffix("")), "")
+        ):
+            self.assertTrue(s.write())
+        self.assertEqual(load(dest)[0]["config"]["title"], "local")
+        self.assertEqual(self.path.read_bytes(), b"external")
+        self.assertFalse(s.recovery.exists())
+        dest.write_bytes(original)
+        with patch.object(s, "conflict", return_value="replace") as prompt:
+            self.assertTrue(s.write())
+            self.assertTrue(s.write())
+            prompt.assert_called_once()
+        self.assertEqual(load(dest)[0]["config"]["title"], "local")
+
+    def test_missing_and_changed_during_save(self):
+        self.path.unlink()
+        with patch.object(self.s, "conflict", return_value="cancel") as prompt:
+            self.assertFalse(self.s.write())
+            self.assertEqual(prompt.call_args.args[1:], (False, True))
+        self.assertFalse(self.path.exists())
+        self.path.write_bytes(b"new")
+        with self.assertRaises(RuntimeError):
+            save(self.path, self.s.doc, {}, expected=None)
+        self.assertEqual(self.path.read_bytes(), b"new")
+
+    def test_recovery_copy(self):
+        crashed = self.root / "recovery-old.omega"
+        save(crashed, self.s.doc, {})
+        fresh = Studio(self.root)
+        self.addCleanup(self.cleanup_editor, fresh)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            fresh.recover()
+        self.assertIsNone(fresh.path)
+        self.assertTrue(fresh.dirty and fresh.recovery.exists())
+        self.assertFalse(crashed.exists())
+        self.assertEqual(fresh.doc["config"]["title"], "local")
+
+    def test_conflict_buttons(self):
+        for label, choice in [
+            ("Overwrite", "replace"),
+            ("Recreate", "replace"),
+            ("Save As…", "as"),
+        ]:
+
+            def press():
+                box = app.activeModalWidget()
+                for btn in box.buttons():
+                    if btn.text() == label:
+                        btn.click()
+                        return
+                box.reject()
+
+            QTimer.singleShot(0, press)
+            self.assertEqual(
+                self.s.conflict(self.path, label != "Recreate", True), choice
+            )
+
+    def test_cancel_default(self):
+        self.path.unlink()
+
+        def cancel():
+            box = app.activeModalWidget()
+            self.default = box.standardButton(box.defaultButton())
+            box.reject()
+
+        QTimer.singleShot(0, cancel)
+        self.assertFalse(self.s.write())
+        self.assertEqual(self.default, QMessageBox.Cancel)
+
+    def test_dates(self):
+        dlg = Setup(None, dict(defaults(), kind="Daily", year=2028))
+        dlg.period.setCurrentText("Custom")
+        first = QDate(2028, 5, 2)
+        dlg.startDate.setDate(first)
+        dlg.endDate.setDate(first.addDays(-1))
+        self.assertIn("End date", dlg.total.text())
+        self.assertNotIn("8 interior", dlg.sections.summary.text())
+        self.assertFalse(dlg.submit.isEnabled())
+        for days in [0, 731, 732]:
+            dlg.endDate.setDate(first.addDays(days))
+            self.assertEqual(dlg.submit.isEnabled(), days < 732)
+        self.assertIn("732", dlg.total.text())
+        dlg.period.setCurrentText("Academic")
+        dlg.fields["year"].setValue(9999)
+        self.assertFalse(dlg.submit.isEnabled())
+        dlg.fields["kind"].setCurrentIndex(KINDS.index("Grid"))
+        self.assertTrue(dlg.submit.isEnabled())

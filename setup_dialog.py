@@ -198,6 +198,10 @@ class Setup(QDialog):
             self.form.addRow("Period", self.period)
             self.form.addRow("Academic start month", self.academic)
             self.form.addRow("Custom range", row(self.startDate, self.endDate))
+            self.date_error = QLabel()
+            self.date_error.setWordWrap(True)
+            self.date_error.setStyleSheet("color:#a32922;")
+            self.form.addRow(self.date_error)
             self.form.addRow(QLabel("Daily diary options"))
             for option in self.extra.values():
                 self.form.addRow(option)
@@ -298,11 +302,30 @@ class Setup(QDialog):
             self.form.addRow(button("Append holiday CSV…", self.import_csv))
             self.form.addRow(self.holidays)
             self.unit.currentTextChanged.connect(self.convert)
+        self.submit = ok = button(
+            "Insert pages" if insert else "Create project", self.create
+        )
         if not insert:
             self.total = QLabel()
 
             def update_total():
-                self.total.setText(self.sections.summary.text().splitlines()[0])
+                error = ""
+                if KINDS[self.fields["kind"].currentIndex()] in KINDS[:6]:
+                    try:
+                        interval(
+                            dict(self.period_data(), year=self.fields["year"].value())
+                        )
+                    except (ValueError, OverflowError) as exc:
+                        error = str(exc)
+                self.date_error.setText(error)
+                self.date_error.setVisible(bool(error))
+                self.total.setStyleSheet("color:#a32922;" if error else "")
+                self.total.setText(
+                    "Dates • " + error
+                    if error
+                    else self.sections.summary.text().splitlines()[0]
+                )
+                ok.setEnabled(not error)
 
             for field in [
                 self.fields["year"],
@@ -323,7 +346,6 @@ class Setup(QDialog):
                 signal.connect(update_total)
             update_total()
             layout.addWidget(self.total)
-        ok = button("Insert pages" if insert else "Create project", self.create)
         ok.setObjectName("primary")
         layout.addWidget(row(button("Cancel", self.reject), ok))
 
@@ -769,6 +791,10 @@ class SectionPanel(QWidget):
     def refresh(self):
         counts, units = self.values()
         n, dated = self.main()
+        if dated and not n:
+            self.body.setText("Check the Dates tab")
+            self.summary.setText("Correct the dates to calculate interior pages.")
+            return
         total = rounded(n, 16)
         self.body.setText(f"{n} → {total} pages   ({total//16} × 16)")
         a, b = [rounded(counts[s], units[s]) for s in AUX]

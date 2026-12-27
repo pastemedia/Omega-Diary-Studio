@@ -1,0 +1,20 @@
+OMEGA DESIGN STUDIO 1.3.1   /   WINDOWS PILOT
+
+Plan six individual sessions of 30–45 minutes. Use participant codes and disposable files. Ask for consent before taking notes. Avoid client details. Run Feedback.html locally and download the JSON before closing. Keep the files private.
+
+P01 and P02   Graphic designers      Tasks 1–7, 9, 10
+P03           Prepress operator      Tasks 2, 7, 8, 10
+P04           Manipuri reviewer      Tasks 1, 4, 7, 9
+P05 and P06   First-time users       Tasks 1, 4–6, 9, 10
+
+Include a Windows laptop at 125% and one session at 150% scaling. Record OS, scale and screen size. Ask participants to think aloud. Time each attempt until completion or abandonment. After a stall, ask what they expected. Log hints as help. Mark unassigned tasks skipped.
+
+Observer checks
+1–2  Select Daily and leave weekend merging off. Confirm 29 February appears once. With monthly dividers, expect 4 + 8 + 384 + 8 + 4 = 408 pages. Have the reviewer compare dates and glyphs in both Manipuri scripts in the editor, PDF and print.
+3–4  Undo and redo must restore the object count. Template edits must leave the original intact.
+5–6  Expect 32 main plus 8 fly pages without auxiliary pages. Measure ten 2 mm squares on an actual-size print.
+7–8  Confirm separate files, font embedding, bleed and marks. Use the printer's profile and independent preflight before production. Check folding, spine and hinges on the intended stock.
+9    Reversed dates should hide the count and disable creation. Equal dates should restore it.
+10   Use sample files only. Open the saved file twice in one workspace. Expect one tab with its unsaved title. Launch a second instance and save a different title there. In the first, cancel the save warning, then save under a new name. Confirm both titles on disk.
+
+Review unaided, assisted and blocked attempts per task. Exclude skips from completion rates. Report median ease and time with sample sizes. Stop rollout for lost edits, incorrect dates or missing printed content. Record steps, impact and retest outcome for every defect. Do not infer a product rating from automation.

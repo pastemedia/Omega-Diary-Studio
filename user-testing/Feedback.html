@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omega Design Studio • Windows user test</title>
+<style>
+*{box-sizing:border-box}body{max-width:870px;margin:auto;padding:24px;color:#193a42;background:#f1f5f4;font:16px/1.5 system-ui}section,header,footer{background:white;padding:22px;margin:14px 0;border-radius:12px;border:1px solid #d4e2df}h1,h2{line-height:1.25;margin:6px 0 14px}h2{font-size:19px}b{color:#166856}label{display:block;font-size:14px;font-weight:600}input,textarea,select,button{font:inherit;width:100%;padding:9px;margin:4px 0 12px;border:1px solid #a4b9b5;border-radius:6px;background:white;color:inherit}button{color:white;background:#116356;cursor:pointer;font-weight:bold}textarea{min-height:74px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}small{color:#50666b}progress{width:100%;accent-color:#116356}@media print{button,progress{display:none}section,header,footer{break-inside:avoid}body{padding:0}textarea{height:120px}}
+</style>
+<header><b>OMEGA DESIGN STUDIO / 1.3.1</b><h1>Windows user test</h1>
+<p>Use a fresh folder and sample artwork. No real customer files. This offline form sends nothing. Download your responses before closing or refreshing.</p>
+<p>Work as you normally would. If you need help, record where you got stuck. Rate each task from 1 (very difficult) to 7 (very easy).</p>
+<div class="grid"><label>Participant code<input id="code" placeholder="P01"></label><label>Role<input id="role" placeholder="Designer"></label><label>Windows and display scale<input id="os" placeholder="Windows 11, 125%"></label></div>
+<progress id="meter" max="10" value="0"></progress><small id="summary"></small></header>
+<main></main>
+<footer><label>What would stop you from using this for a real print job?<textarea id="stopper"></textarea></label><label>What one change would help most?<textarea id="change"></textarea></label>
+<button id="save">Download responses as JSON</button><button onclick="window.print()">Print or save as PDF</button><small>Send the downloaded file to the test organiser if you choose to share feedback.</small></footer>
+<script>
+const tasks=[
+'Create an A5 hardcover diary for 2028 in English and Meitei Mayek. Include monthly dividers and a contents page. Locate 29 February.',
+'Set a five-page preface and seven back pages, using groups of four and eight respectively. Write down the page totals you expect and the totals you see.',
+'Add a cover object, make a copy, undo and redo the copy. Add a spine title and check the open-book preview.',
+'Save the design and close it. Reopen the saved file and confirm that the edits survived. Make a reusable template.',
+'Create a handwriting notebook with 17 requested main pages. Give the left and right pages different ruling colours. Check a facing spread.',
+'Create a graph notepad with 2 mm minor squares. Save the ruling for reuse. Describe how you checked the spacing.',
+'Create a text box close to the trim. Find the print warning, correct the design and export separate cover and interior PDFs. Inspect the first and last pages.',
+'Prepare a physical proof package. Identify the files for scale, folding and case fit. Explain what still needs checking before print.',
+'Start a custom daily diary from 2 May 2028 to 1 May 2028. Describe the feedback. Change the end to 2 May. Can you create it now?',
+'Save a disposable project and add an unsaved title. Open the same file again. Check the title and tab count. With the facilitator, edit the file in a second app instance and save there. Return to the first instance and preserve both versions. Reopen both to verify.'];
+const el=id=>document.getElementById(id);
+tasks.forEach((task,i)=>{document.querySelector('main').insertAdjacentHTML('beforeend','<section><b>TASK '+(i+1)+'</b><h2>'+task+'</h2><div class="grid"><label>Outcome<select id="result'+i+'"><option value="">Choose outcome</option><option>Unaided</option><option>With help</option><option>Blocked</option><option>Skipped</option></select></label><label>Time in minutes<input type="number" min="0" step="0.1" id="time'+i+'"></label><label>Ease (1–7)<select id="ease'+i+'"><option value="">Unrated</option>'+[1,2,3,4,5,6,7].map(x=>'<option>'+x+'</option>').join('')+'</select></label></div><label>What happened? Include expected result, actual result and any help needed.<textarea id="notes'+i+'"></textarea></label></section>')});
+function data(){return tasks.map((task,i)=>({task,...Object.fromEntries(['result','time','ease','notes'].map(k=>[k,el(k+i).value]))}))}
+function update(){const rows=data(),n=rows.filter(x=>x.result).length;el('meter').value=n;el('summary').textContent=n+' of 10 recorded • '+rows.filter(x=>x.result==='Unaided').length+' unaided • '+rows.filter(x=>x.result==='Blocked').length+' blocked'}
+document.addEventListener('change',update);update();
+el('save').onclick=()=>{const record={version:'1.3.1',...Object.fromEntries(['code','role','os','stopper','change'].map(k=>[k,el(k).value])),tasks:data()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));a.download='Omega-test-'+(record.code.replace(/[^a-z0-9_-]/gi,'')||'anonymous')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+</script></html>

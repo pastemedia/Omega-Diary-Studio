@@ -1,3 +1,4 @@
+import hashlib, io
 import calendar, datetime as dt, json, zipfile, os, tempfile
 from pathlib import Path
 from calendar_tools import interval, groups, lunar, months, planned
@@ -786,7 +787,23 @@ def design_only(d):
     return converted
 
 
-def save(path, doc, assets):
+def snapshot(path):
+    raw = Path(path).read_bytes()
+    return (*load(io.BytesIO(raw)), hashlib.sha256(raw).digest())
+
+
+def fingerprint(path):
+    try:
+        with open(path, "rb") as src:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: src.read(1048576), b""):
+                digest.update(chunk)
+            return digest.digest()
+    except FileNotFoundError:
+        return None
+
+
+def save(path, doc, assets, *, expected=...):
     with tempfile.NamedTemporaryFile(dir=Path(path).parent, delete=False) as f:
         tmp = f.name
     try:
@@ -794,7 +811,15 @@ def save(path, doc, assets):
             z.writestr("project.json", json.dumps(doc, ensure_ascii=False))
             for key, data in assets.items():
                 z.writestr("assets/" + key, data)
+        if expected is not ...:
+            revision = fingerprint(tmp)
+            if fingerprint(path) != expected:
+                raise RuntimeError(
+                    "The file changed during saving. Your edits are still open. Save again to review the conflict."
+                )
         os.replace(tmp, path)
+        if expected is not ...:
+            return revision
     finally:
         Path(tmp).unlink(missing_ok=True)
 

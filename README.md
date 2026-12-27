@@ -14,7 +14,11 @@ py -3.12 -m venv .venv
 
 Choose **Browse all designs** for 18 cover themes and 42 interior layouts. Create a project, switch between Interior, Master and Cover, then save an editable .omega file. Read the [user guide](README.txt) for setup, language data, shortcuts, colour management and export options.
 
-## Version 1.3 release candidate
+## Version 1.3.1 release candidate
+
+Reopening a project selects its active tab. Saves check for external edits and missing files. Choose **Save As** with a new name to keep both versions. Date errors replace the page count and disable project creation until corrected.
+
+The [Windows pilot guide](user-testing/Facilitator.txt) accompanies the [offline feedback form](user-testing/Feedback.html). Download the HTML and open it locally.
 
 Start with **Prepress → Create proof package**. Choose a screen proof for a binding trial, or load a printer CMYK profile and export a pair of PDF/X candidates. The package includes a full-size case template, numbered folding dummy, signature map, registration target, date list for dated designs and a SHA-256 manifest. Inspect preflight warnings before printing.
 
@@ -45,7 +49,7 @@ Set OMEGA_TEST_ICC to a printer-supplied CMYK profile to include the PDF/X excha
 Run the following on the publisher's workstation. Compare the artifact with the digest shown in the successful Actions job summary. Replace the placeholders with the trusted signing certificate thumbprint and the independent build digest.
 
 ```powershell
-.\sign-windows.ps1 -Installer .\Omega-Design-Studio-1.3-x64.exe -Thumbprint '<thumbprint>' -ExpectedSHA256 '<build digest>'
+.\sign-windows.ps1 -Installer .\Omega-Design-Studio-1.3.1-x64.exe -Thumbprint '<thumbprint>' -ExpectedSHA256 '<build digest>'
 ```
 
 The script checks the incoming file, signs a new copy with a local Windows certificate, requests a timestamp and verifies the signed copy. The private key stays in the certificate store. Unsigned builds remain clearly labelled.

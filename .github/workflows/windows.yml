@@ -39,8 +39,8 @@ jobs:
       - name: Install and test the bundled app
         shell: pwsh
         run: |
-          $setup = Resolve-Path "..\shared\downloads\Omega-Design-Studio-1.3-x64.exe"
-          Copy-Item -LiteralPath $setup -Destination "$env:GITHUB_WORKSPACE\Omega-Design-Studio-1.3-x64.exe"
+          $setup = Resolve-Path "..\shared\downloads\Omega-Design-Studio-1.3.1-x64.exe"
+          Copy-Item -LiteralPath $setup -Destination "$env:GITHUB_WORKSPACE\Omega-Design-Studio-1.3.1-x64.exe"
           $proc = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($proc.ExitCode) { throw "Installer failed" }
           Set-Location "$env:LOCALAPPDATA\Programs\OmegaDesignStudio\runtime"
@@ -60,12 +60,12 @@ jobs:
           if ($remove.ExitCode) { throw "Uninstall failed" }
           for ($i=0; ($i -lt 20) -and (Test-Path "$appDir\runtime\main.py"); $i++) { Start-Sleep 1 }
           if (Test-Path "$appDir\runtime\main.py") { throw "Runtime remains installed" }
-          $installer = "Omega-Design-Studio-1.3-x64.exe"
+          $installer = "Omega-Design-Studio-1.3.1-x64.exe"
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
           "$hash  $installer" | Set-Content -Encoding ascii "$installer.sha256"
           "Built from $env:GITHUB_SHA with SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
         with:
           name: Windows-x64-unsigned
-          path: Omega-Design-Studio-1.3-x64.exe*
+          path: Omega-Design-Studio-1.3.1-x64.exe*
           if-no-files-found: error

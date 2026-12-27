@@ -1,3 +1,4 @@
+from model import snapshot, fingerprint
 import proofing
 from design_tools import Colours, visual_crop
 from setup_dialog import *
@@ -14,7 +15,8 @@ QMainWindow,QDialog,QScrollArea,QWidget#panel {background:#f5f7fa;}
 QToolBar {background:#fff;border:0;padding:5px;spacing:4px}
 QToolButton,QPushButton {background:white;border:1px solid #d5dfe6;border-radius:5px;padding:6px 9px;}
 QToolButton:hover,QPushButton:hover{background:#e1f2f0;}
-QPushButton#primary{background:#126c67;color:white;border:0;font-weight:bold;padding:10px;}
+QPushButton#primary:disabled{background:#677782;color:white;}
+QPushButton#primary:enabled{background:#126c67;color:white;border:0;font-weight:bold;padding:10px;}
 QListWidget,QLineEdit,QAbstractSpinBox,QComboBox,QPlainTextEdit{background:white;border:1px solid #dbe3e9;border-radius:4px;padding:4px;selection-background-color:#146861;}
 QListWidget::item{padding:5px;}
 QListWidget::item:selected{background:#d7eeee;color:#105952;}
@@ -806,44 +808,139 @@ class Studio(QMainWindow):
         if path:
             self.read(path, path.lower().endswith(".otpl"))
 
+    @staticmethod
+    def same_file(a, b):
+        if not a or not b:
+            return False
+        if os.path.normcase(os.path.realpath(a)) == os.path.normcase(
+            os.path.realpath(b)
+        ):
+            return True
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return False
+
+    def editor_for(self, path):
+        tabs = (
+            (self.host.widget(i) for i in range(self.host.count()))
+            if self.host
+            else [self]
+        )
+        return next(
+            (tab for tab in tabs if tab.doc and self.same_file(tab.path, path)), None
+        )
+
     def read(self, path, template=False):
         try:
-            d, a = load(path)
+            if not template:
+                editor = self.editor_for(path)
+                if editor:
+                    if self.host:
+                        self.host.setCurrentWidget(editor)
+                    editor.statusBar().showMessage(
+                        "Already open • showing your current edits", 5000
+                    )
+                    return
+            d, a, revision = snapshot(path)
             if self.host and self.doc or self.confirm():
                 target = self.host.create() if self.doc and self.host else self
-                target.start(d, a, None if template else path)
+                target.start(d, a, None if template else path, revision)
                 if path != self.recovery:
                     self.remember(path, template)
         except Exception as e:
             QMessageBox.warning(self, "Open failed", str(e))
+
+    def conflict(self, path, exists, current):
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Check before saving")
+        box.setTextFormat(Qt.PlainText)
+        reason = (
+            (
+                "This file changed outside this tab."
+                if current
+                else "This file already exists."
+            )
+            if exists
+            else "This file was moved or deleted."
+        )
+        box.setText(reason + "\n" + str(path))
+        box.setInformativeText(
+            "Save As keeps both versions. Overwrite replaces the file on disk."
+            if exists
+            else "Save As lets you choose a different location."
+        )
+        other = box.addButton("Save As…", QMessageBox.ActionRole)
+        replace = box.addButton(
+            "Overwrite" if exists else "Recreate", QMessageBox.DestructiveRole
+        )
+        box.setDefaultButton(box.addButton(QMessageBox.Cancel))
+        box.exec()
+        if box.clickedButton() is other:
+            return "as"
+        return "replace" if box.clickedButton() is replace else "cancel"
 
     def write(self, ask=False, template=False):
         if not self.doc:
             return False
         ext = ".otpl" if template else ".omega"
         path = self.path
-        if ask or not path:
-            path = QFileDialog.getSaveFileName(
-                self, "Save", self.doc["config"]["title"] + ext, "Omega (*" + ext + ")"
-            )[0]
-            if not path:
-                return False
-            if not path.lower().endswith(ext):
-                path += ext
         try:
-            save(path, self.doc, self.assets)
-            self.remember(path, template)
+            while True:
+                if ask or template or not path:
+                    path = QFileDialog.getSaveFileName(
+                        self,
+                        "Save",
+                        self.doc["config"]["title"] + ext,
+                        "Omega (*" + ext + ")",
+                        options=QFileDialog.DontConfirmOverwrite,
+                    )[0]
+                    if not path:
+                        return False
+                    if not path.lower().endswith(ext):
+                        path += ext
+                editor = self.editor_for(path)
+                if editor and (editor is not self or template):
+                    QMessageBox.warning(
+                        self,
+                        "Already open",
+                        "This project is open. Choose a different filename with Save As.",
+                    )
+                    return False
+                current = editor is self
+                path = os.path.realpath(self.path if current else path)
+                expected = fingerprint(path)
+                if expected == (self.revision if current else None):
+                    break
+                decision = self.conflict(path, expected is not None, current)
+                if decision == "replace":
+                    break
+                if decision != "as":
+                    return False
+                ask = True
+            guard = QLockFile(path + ".save.lock")
+            if not guard.tryLock(0):
+                raise RuntimeError(
+                    "Cannot lock this file. Check folder permissions or wait for another save to finish and try again."
+                )
+            try:
+                revision = save(path, self.doc, self.assets, expected=expected)
+            finally:
+                guard.unlock()
             if not template:
                 self.path = path
+                self.revision = revision
                 self.dirty = False
                 self.recovery.unlink(missing_ok=True)
                 self.caption()
+            self.remember(path, template)
             return True
         except Exception as e:
             QMessageBox.warning(self, "Save failed", str(e))
             return False
 
-    def start(self, d, a, path=None):
+    def start(self, d, a, path=None, revision=None):
         if design_only(d):
             path = None
         legacy = "units" not in d
@@ -860,6 +957,7 @@ class Studio(QMainWindow):
             validate_sections(d)
         if upgrade_diary(d):
             path = None
+        self.revision = (revision or fingerprint(path)) if path else None
         self.doc, self.assets, self.path = d, a, path
         self.clip = []
         self.paint = Paint(d, a)

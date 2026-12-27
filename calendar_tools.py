@@ -9,11 +9,17 @@ def interval(c):
     elif period == "Calendar":
         start, end = dt.date(y, 1, 1), dt.date(y, 12, 31)
     else:
+        if y >= 9999:
+            raise ValueError(
+                "Choose a starting year of 9998 or earlier for this period."
+            )
         month = 4 if period == "Financial" else c.get("academic", 7)
         start = dt.date(y, month, 1)
         end = dt.date(y + 1, month, 1) - dt.timedelta(days=1)
-    if not 0 <= (end - start).days < 732:
-        raise ValueError("Use an inclusive range of 1–732 days.")
+    if end < start:
+        raise ValueError("End date must be on or after the start date.")
+    if (end - start).days >= 732:
+        raise ValueError("Choose at most 732 days, including both dates.")
     return start, end
 
 
