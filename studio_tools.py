@@ -180,6 +180,18 @@ class Book(QWidget):
     def __init__(self, studio):
         super().__init__()
         self.setMinimumSize(560, 430)
+        self.studio = studio
+        self.opened = False
+        self.rounded = False
+        self.elastic = False
+        self.ribbon = False
+        self.finishes = True
+        self.spread = (
+            max(2, studio.n // 2 * 2)
+            if studio.mode.currentIndex() == 0
+            else main_start(studio.doc)
+        )
+        self.spread = min(self.spread, len(studio.doc["pages"]) - 2)
         self.yaw = -0.52
         self.tilt = 0.30
         self.zoom = 1
@@ -191,7 +203,8 @@ class Book(QWidget):
             c["spine"] or c.get("computedSpine") or len(d["pages"]) * 0.5 * c["stock"]
         )
         cover = d["covers"][0]
-        im = studio.paint.raster(cover, 1, min(135, 30000 / cover["w"]))
+        self.dpi = min(135, 30000 / cover["w"])
+        im = studio.paint.raster(cover, 1, self.dpi)
         g = cover["guides"]
         if g:
             scale = im.width() / cover["w"]
@@ -214,12 +227,127 @@ class Book(QWidget):
             self.front = im
             self.back = studio.paint.raster(d["covers"][1], 2, 110)
             self.spine = QColor(INK)
+        self.raw_front = self.front.copy()
+        self.raw_back = self.back.copy()
+        self.raw_spine = self.spine
+        self.decorate()
         self.edge = QImage(128, 360, QImage.Format_RGB32)
         p = QPainter(self.edge)
         for y in range(360):
             v = 235 - int(11 * math.sin(y * 11) + 6 * math.cos(y * 7))
             p.fillRect(0, y, 128, 1, QColor(v, v - 3, v - 11))
         p.end()
+
+    def finish_image(self, pg, n):
+        s = self.studio
+        im = s.paint.raster(pg, n, self.dpi)
+        for key in ("Foil", "Emboss", "Deboss", "Spot UV"):
+            tagged = [
+                o
+                for o in pg["items"]
+                if o.get("plate", {}).get("name") == key and not o.get("hidden")
+            ]
+            if not tagged:
+                continue
+            mask = QImage(im.size(), QImage.Format_ARGB32_Premultiplied)
+            mask.fill(Qt.transparent)
+            p = QPainter(mask)
+            try:
+                p.scale(self.dpi / 254, self.dpi / 254)
+                s.paint.draw(p, dict(pg, items=tagged), n)
+            finally:
+                p.end()
+
+            def tint(brush):
+                layer = mask.copy()
+                paint = QPainter(layer)
+                paint.setCompositionMode(QPainter.CompositionMode_SourceIn)
+                paint.fillRect(layer.rect(), QBrush(brush))
+                paint.end()
+                return layer
+
+            p = QPainter(im)
+            try:
+                if key in ("Emboss", "Deboss"):
+                    delta = 2 if key == "Emboss" else -2
+                    p.drawImage(delta, delta, tint(QColor(0, 0, 0, 130)))
+                    p.drawImage(-delta, -delta, tint(QColor(255, 255, 255, 125)))
+                    p.drawImage(0, 0, mask)
+                else:
+                    gloss = QLinearGradient(0, 0, im.width(), im.height() * 0.8)
+                    colors = (
+                        ["#91632f", "#f1cf7b", "#fff6c8", "#b3822c", "#ffe69e"]
+                        if key == "Foil"
+                        else [
+                            "#09ffffff",
+                            "#1bffffff",
+                            "#adffffff",
+                            "#06ffffff",
+                            "#36ffffff",
+                        ]
+                    )
+                    for i, value in enumerate(colors):
+                        gloss.setColorAt(i / 4, QColor(value))
+                    p.drawImage(0, 0, tint(gloss))
+            finally:
+                p.end()
+        return im
+
+    def decorate(self):
+        self.front = self.raw_front.copy()
+        self.back = self.raw_back.copy()
+        self.spine = self.raw_spine
+        covers = self.studio.doc["covers"]
+        if self.finishes and any(o.get("plate") for pg in covers for o in pg["items"]):
+            image = self.finish_image(covers[0], 1)
+            g = covers[0]["guides"]
+            if g:
+                scale = image.width() / covers[0]["w"]
+                y = round((image.height() - self.front.height()) / 2)
+                self.front = image.copy(
+                    round(g[4] * scale), y, self.front.width(), self.front.height()
+                )
+                self.back = image.copy(
+                    round(g[0] * scale), y, self.back.width(), self.back.height()
+                )
+                self.spine = image.copy(
+                    round(g[2] * scale), y, self.spine.width(), self.spine.height()
+                )
+            else:
+                self.front = image
+                self.back = self.finish_image(covers[1], 2)
+        if self.elastic:
+            for im, x in [(self.front, 0.88), (self.back, 0.08)]:
+                w = im.width()
+                p = QPainter(im)
+                band = QLinearGradient(x * w, 0, (x + 0.04) * w, 0)
+                for i, color in enumerate(["#111923", "#535967", "#262b39", "#111923"]):
+                    band.setColorAt(i / 3, QColor(color))
+                p.fillRect(QRectF(w * x, 0, w * 0.04, im.height()), band)
+                p.end()
+        self.update()
+
+    def draw_open(self, p):
+        s = self.studio
+        c = s.doc["config"]
+        h = min(self.height() * 0.81, self.width() * 0.44 * c["h"] / c["w"]) * self.zoom
+        w = h * c["w"] / c["h"]
+        p.translate(self.width() / 2, (self.height() - h) / 2)
+        for side in [-1, 1]:
+            i = self.spread - 1 + (side == 1)
+            pg = s.doc["pages"][i]
+            im = s.paint.raster(pg, i + 1, 26000 / max(c["w"], c["h"]))
+            area = QRectF(-w if side == -1 else 0, 0, w, h)
+            p.fillRect(area.translated(0, 9), QColor("#70818b"))
+            p.fillRect(area.translated(0, 6), QColor("#d7d6cd"))
+            p.drawImage(area, im)
+            shadow = QLinearGradient(0, 0, w * 0.2 * side, 0)
+            shadow.setColorAt(0, QColor(30, 26, 14, 110))
+            shadow.setColorAt(0.3, QColor(48, 44, 36, 25))
+            shadow.setColorAt(1, Qt.transparent)
+            p.fillRect(area, shadow)
+        if self.ribbon:
+            p.fillRect(QRectF(w * 0.14, 0, w * 0.042, h * 1.08), QColor("#ad3946"))
 
     def mousePressEvent(self, e):
         self.last = e.position()
@@ -241,6 +369,10 @@ class Book(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#e4ebef"))
+        if self.opened:
+            self.draw_open(p)
+            p.end()
+            return
         a, b, t = self.w / 2, self.h / 2, self.t / 2
         radius = math.sqrt(a * a + b * b + t * t)
         lens = radius * 5
@@ -292,11 +424,29 @@ class Book(QWidget):
                 if QTransform.quadToQuad(src, dest, trans):
                     p.save()
                     p.setTransform(trans)
+                    if self.rounded and (texture is self.front or texture is self.back):
+                        clip = QPainterPath()
+                        radius = texture.width() * 0.05
+                        clip.addRoundedRect(QRectF(texture.rect()), radius, radius)
+                        p.setClipPath(clip)
                     p.drawImage(0, 0, texture)
+                    if self.ribbon and texture is self.front:
+                        p.setClipping(False)
+                        p.fillRect(
+                            QRectF(
+                                texture.width() * 0.28,
+                                texture.height(),
+                                texture.width() * 0.05,
+                                texture.height() * 0.06,
+                            ),
+                            QColor("#ad3946"),
+                        )
                     p.restore()
             else:
                 p.setBrush(texture)
                 p.drawPolygon(dest)
+            if self.rounded and (texture is self.front or texture is self.back):
+                continue
             p.setBrush(QColor(0, 0, 0, alpha))
             p.setPen(QPen(QColor(0, 0, 0, 52), 1))
             p.drawPolygon(dest)
@@ -311,7 +461,51 @@ def book_dialog(studio):
     b = Book(studio)
     l.addWidget(b, 1)
 
+    switches = []
+    for key, name in [
+        ("opened", "Open book"),
+        ("finishes", "Finish effects"),
+        ("elastic", "Elastic"),
+        ("ribbon", "Ribbon"),
+        ("rounded", "Rounded corners"),
+    ]:
+        control = check(name, getattr(b, key))
+
+        def update(checked, k=key):
+            setattr(b, k, checked)
+            b.decorate()
+
+        control.toggled.connect(update)
+        switches.append(control)
+    l.addWidget(row(*switches))
+    pages = QComboBox()
+    for n in range(2, len(studio.doc["pages"]), 2):
+        pages.addItem(f"Pages {n} – {n+1}", n)
+    pages.setCurrentIndex(pages.findData(b.spread))
+
+    def jump(i):
+        b.spread = pages.itemData(i)
+        switches[0].setChecked(True)
+        b.update()
+
+    pages.currentIndexChanged.connect(jump)
+
+    def save_view():
+        path = QFileDialog.getSaveFileName(
+            dialog, "Save mock-up", "mockup.png", "PNG (*.png)"
+        )[0]
+        if path and not b.grab().save(path, "PNG"):
+            QMessageBox.warning(dialog, "Preview", "Could not save image.")
+
+    l.addWidget(row(pages, button("Save mock-up…", save_view)))
+    l.addWidget(
+        QLabel(
+            "Visual simulation only. Finish effects use named cover plates. Accessories do not print."
+        )
+    )
+
     def turn(y):
+        switches[0].setChecked(False)
         b.yaw = y
         b.tilt = 0.22
         b.update()

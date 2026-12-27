@@ -94,3 +94,19 @@ class Upgrade(unittest.TestCase):
         panel.presets.setCurrentIndex(1)
         panel.load_rule()
         self.assertEqual(panel.values()["spacing"] / panel.values()["divisions"], 2)
+
+    def test_simulation(self):
+        from studio_tools import Book
+        from types import SimpleNamespace
+
+        d = generate(dict(defaults(), kind="Grid", theme="Terraces", count=32))
+        o = d["covers"][0]["items"][-1]
+        o["plate"] = dict(name="Foil")
+        s = SimpleNamespace(doc=d, paint=Paint(d, {}), mode=combo(["Interior"]), n=5)
+        book = Book(s)
+        self.assertNotEqual(book.front, book.raw_front)
+        book.rounded = book.ribbon = book.elastic = True
+        book.decorate()
+        self.assertFalse(book.grab().isNull())
+        book.opened = True
+        self.assertFalse(book.grab().isNull())

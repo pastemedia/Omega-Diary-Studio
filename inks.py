@@ -16,7 +16,7 @@ def assign(s):
         s,
         "Ink / finishing",
         "Enter an exact press ink name or select a finish",
-        ["Process", "Foil", "Emboss", "Spot UV"],
+        ["Process", "Foil", "Emboss", "Deboss", "Spot UV"],
         0,
         True,
     )
@@ -185,6 +185,8 @@ def channels(s):
         lambda args: args["c"] + args["m"] + args["y"] + args["k"], c=c, m=m, y=y, k=k
     )
     select = combo(["TAC warning", "Cyan", "Magenta", "Yellow", "Black"])
+    if "press.icc" in s.assets:
+        select.addItem("Printer ICC soft proof")
     limit = num(300, 1, 400, 0)
     l.addWidget(row(select, QLabel("TAC limit %"), limit))
     l.addWidget(
@@ -198,7 +200,14 @@ def channels(s):
 
     def show():
         idx = select.currentIndex()
-        if idx == 0:
+        if idx == 5:
+            out = ImageCms.profileToProfile(
+                im,
+                ImageCms.ImageCmsProfile(io.BytesIO(s.assets["press.icc"])),
+                ImageCms.createProfile("sRGB"),
+                outputMode="RGB",
+            )
+        elif idx == 0:
             mask = ImageMath.lambda_eval(
                 lambda a: (a["x"] > round(limit.value() * 2.55)) * 255, x=tac
             ).convert("L")
