@@ -34,11 +34,12 @@ def matrix(o, dx):
 
 
 def objects(d, p):
-    return (
+    items = (
         []
         if not uses_master(p) or "w" in p or p is d["master"]
         else master_for(d, p)["items"]
     ) + p["items"]
+    return [o for o in items if not o.get("hidden")]
 
 
 def font(o):

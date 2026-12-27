@@ -4,6 +4,7 @@ import publishing, inks
 from pressroom import caliper_dialog
 from studio_tools import vector_edit, gallery, book_dialog
 from production import PressDialog, batch, press_export, diagnostics, proof_sheet
+import math
 import sqlite3, uuid, sys, traceback
 
 STYLE = """
@@ -44,6 +45,7 @@ class Art(QGraphicsRectItem):
         super().__init__(rect(o))
         self.app = app
         self.o = o
+        self.setVisible(not o.get("hidden"))
         self.setPos((o["x"] + app.dx) * S, o["y"] * S)
         self.setTransformOriginPoint(self.rect().center())
         self.setRotation(o["angle"])
@@ -59,12 +61,27 @@ class Art(QGraphicsRectItem):
             p.drawRect(self.rect())
             if not self.o["locked"]:
                 p.fillRect(self.handle(), QColor("#00a09a"))
+                p.setBrush(QColor("#00a09a"))
+                p.drawEllipse(self.handle().translated(0, -self.handle().top()))
 
     def handle(self):
         a = 10 / self.app.view.transform().m11()
         return QRectF(self.rect().right() - a, self.rect().bottom() - a, a, a)
 
     def mousePressEvent(self, e):
+        self.rotating = (
+            self.isSelected()
+            and not self.o["locked"]
+            and self.handle().translated(0, -self.handle().top()).contains(e.pos())
+        )
+        if self.rotating:
+            self.resizing = False
+            self.startAngle = (
+                self.rotation()
+                + QLineF(self.mapToScene(self.rect().center()), e.scenePos()).angle()
+            )
+            e.accept()
+            return
         self.resizing = (
             self.isSelected()
             and self.handle().contains(e.pos())
@@ -80,6 +97,16 @@ class Art(QGraphicsRectItem):
                         item.setSelected(True)
 
     def mouseMoveEvent(self, e):
+        if self.rotating:
+            angle = (
+                self.startAngle
+                - QLineF(self.mapToScene(self.rect().center()), e.scenePos()).angle()
+            )
+            if e.modifiers() & Qt.ShiftModifier:
+                angle = round(angle / 15) * 15
+            self.o["angle"] = angle % 360
+            self.setRotation(self.o["angle"])
+            return
         if self.resizing:
             w, h = e.pos().x() / S, e.pos().y() / S
             if self.app.snap.isChecked():
@@ -97,6 +124,15 @@ class Art(QGraphicsRectItem):
                 bounds = [a.sceneBoundingRect() for a in self.app.arts if a is not self]
                 w, h = size(self.app.doc["config"], self.app.page)
                 bounds.append(QRectF(0, 0, w * S, h * S))
+                for axis, v in self.app.page.get("customGuides", []):
+                    bounds.append(
+                        QRectF(v * S, 0, 0, h * S)
+                        if axis == "x"
+                        else QRectF(0, v * S, w * S, 0)
+                    )
+                self.app.statusBar().showMessage(
+                    f"X {r.left()/S:.2f}  Y {r.top()/S:.2f}   •   Right {w-r.right()/S:.2f}  Bottom {h-r.bottom()/S:.2f} mm"
+                )
 
                 def snap(get):
                     dist = min(
@@ -195,6 +231,61 @@ class Canvas(QGraphicsView):
             return
         super().keyPressEvent(e)
 
+    dragGuide = None
+
+    def mousePressEvent(self, e):
+        a = self.app
+        p = self.mapToScene(e.position().toPoint()) / S
+        if e.button() == Qt.LeftButton and a.doc:
+            if a.guides.isChecked():
+                w, h = size(a.doc["config"], a.page)
+                axis = (
+                    "x"
+                    if -10 < p.y() < -3 and 0 <= p.x() <= w
+                    else "y" if -13 < p.x() < -4 and 0 <= p.y() <= h else None
+                )
+                if axis:
+                    guides = a.page.setdefault("customGuides", [])
+                    self.dragGuide = len(guides)
+                    guides.append([axis, p.x() if axis == "x" else p.y()])
+                    return
+                for i, (axis, v) in enumerate(a.page.get("customGuides", [])):
+                    if (
+                        abs((p.x() if axis == "x" else p.y()) - v)
+                        * S
+                        * self.transform().m11()
+                        < 4
+                    ):
+                        self.dragGuide = i
+                        return
+            if a.neighbour and a.neighbour[0].contains(p * S):
+                a.list.setCurrentRow(a.neighbour[1])
+                return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self.dragGuide is not None:
+            g = self.app.page["customGuides"][self.dragGuide]
+            q = self.mapToScene(e.position().toPoint()) / S
+            g[1] = round(q.x() if g[0] == "x" else q.y(), 1)
+            self.app.statusBar().showMessage(f"Guide {g[0]}   {g[1]} mm")
+            self.viewport().update()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self.dragGuide is not None:
+            a = self.app
+            g = a.page["customGuides"]
+            axis, v = g[self.dragGuide]
+            if not 0 <= v <= size(a.doc["config"], a.page)[axis == "y"]:
+                g.pop(self.dragGuide)
+            self.dragGuide = None
+            self.viewport().update()
+            a.commit()
+            return
+        super().mouseReleaseEvent(e)
+
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
@@ -266,6 +357,13 @@ class Canvas(QGraphicsView):
         if t:
             for y in [t, h - t]:
                 p.drawLine(QLineF(0, y * S, w * S, y * S))
+        p.setPen(QPen(QColor("#9852c0"), 0, Qt.DashLine))
+        for axis, v in a.page.get("customGuides", []):
+            p.drawLine(
+                QLineF(v * S, 0, v * S, h * S)
+                if axis == "x"
+                else QLineF(0, v * S, w * S, v * S)
+            )
         p.setPen(QColor("#63798a"))
         f = QFont("Noto Sans")
         f.setPixelSize(24)
@@ -414,6 +512,12 @@ class Studio(QMainWindow):
         l.addWidget(self.layers, 1)
         l.addWidget(
             row(
+                button("Rename", lambda: self.layer_edit(False)),
+                button("Hide / show", lambda: self.layer_edit(True)),
+            )
+        )
+        l.addWidget(
+            row(
                 button("Raise", lambda: self.layer(1)),
                 button("Lower", lambda: self.layer(-1)),
                 button("Lock / free", self.lock),
@@ -440,15 +544,28 @@ class Studio(QMainWindow):
         add = self.menuBar().addMenu("&Insert")
         export = self.menuBar().addMenu("&Output")
 
+        self.commands = {}
+
         def action(menu, s, fn, key="", tool=False):
             a = menu.addAction(s)
-            if key:
-                a.setShortcut(key)
+            ident = menu.title().replace("&", "") + " / " + s
+            self.commands[ident] = (a, key)
+            a.setShortcut(
+                QSettings("Omega", "Design Studio").value("keys/" + ident, key)
+            )
             a.triggered.connect(lambda: fn())
             if tool:
                 self.toolbar.addAction(a)
             return a
 
+        action(menu, "Keyboard shortcuts…", self.shortcuts)
+        self.facing = action(edit, "Facing pages", lambda: self.refresh(), "F6")
+        self.facing.setCheckable(True)
+        action(edit, "Scale selection…", self.scale_selection, "Ctrl+Shift+R")
+        action(edit, "Clear page guides", self.clear_guides)
+        action(menu, "Focus mode", lambda: self.workspace("Focus"), "F8")
+        action(menu, "Standard workspace", lambda: self.workspace("Standard"), "F9")
+        action(menu, "Canvas and layers", lambda: self.workspace("Layers"))
         action(file, "Design collection…", lambda: gallery(self))
         action(file, "New…", self.new, "Ctrl+N")
         action(file, "Open…", self.open_file, "Ctrl+O")
@@ -864,7 +981,25 @@ class Studio(QMainWindow):
         self.dx = shift(c, self.page, self.n)
         w, h = size(c, self.page)
         b = c["bleed"]
-        self.scene.setSceneRect(-130, -100, w * S + 230, h * S + 200)
+        self.view.dragGuide = None
+        self.neighbour = None
+        area = QRectF(-130, -100, w * S + 230, h * S + 200)
+        step = 1 if self.n % 2 == 0 else -1
+        j = self.n - 1 + step
+        if (
+            self.facing.isChecked()
+            and self.mode.currentIndex() == 0
+            and 0 <= j < len(self.seq)
+        ):
+            offset = step * (w + 2 * b + 5) * S
+            im = self.paint.raster(self.seq[j], j + 1, 30000 / max(w, h))
+            other = self.scene.addPixmap(QPixmap.fromImage(im))
+            other.setTransformationMode(Qt.SmoothTransformation)
+            other.setScale(w * S / im.width())
+            other.setPos(offset, 0)
+            self.neighbour = (other.sceneBoundingRect(), j)
+            area = area.united(area.translated(offset, 0))
+        self.scene.setSceneRect(area)
         self.scene.addRect(
             -b * S,
             -b * S,
@@ -886,7 +1021,8 @@ class Studio(QMainWindow):
             self.layers.insertItem(
                 0,
                 ("• " if o["locked"] else "")
-                + o["kind"]
+                + ("[hidden] " if o.get("hidden") else "")
+                + (o.get("layerName") or o["kind"])
                 + "  "
                 + o.get("text", "")[:18],
             )
@@ -1226,6 +1362,113 @@ class Studio(QMainWindow):
             a.o for a in self.arts if not a.isSelected() or a.o["locked"]
         ]
         self.change()
+
+    def shortcuts(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Keyboard shortcuts")
+        form = QFormLayout(dlg)
+        name = combo(self.commands)
+        edit = QKeySequenceEdit()
+
+        def show():
+            edit.setKeySequence(self.commands[name.currentText()][0].shortcut())
+
+        name.currentIndexChanged.connect(show)
+        show()
+
+        def save():
+            key = edit.keySequence()
+            ident = name.currentText()
+            for k, (act, _) in self.commands.items():
+                if k != ident and not key.isEmpty() and act.shortcut() == key:
+                    return QMessageBox.warning(dlg, "Shortcut in use", k)
+            QSettings("Omega", "Design Studio").setValue(
+                "keys/" + ident, key.toString()
+            )
+            for tab in (
+                [self.host.widget(i) for i in range(self.host.count())]
+                if self.host
+                else [self]
+            ):
+                tab.commands[ident][0].setShortcut(key)
+            dlg.accept()
+
+        form.addRow("Command", name)
+        form.addRow("Shortcut", edit)
+        form.addRow(
+            row(
+                button(
+                    "Default",
+                    lambda: edit.setKeySequence(
+                        QKeySequence(self.commands[name.currentText()][1])
+                    ),
+                ),
+                button("Clear", edit.clear),
+                button("Save", save),
+            )
+        )
+        dlg.exec()
+
+    def workspace(self, mode):
+        if not self.doc:
+            return
+        self.toolbar.setVisible(mode != "Focus")
+        for i, dock in enumerate(self.docks):
+            dock.setVisible(mode == "Standard" or (i == 1 and mode == "Layers"))
+        self.fit()
+
+    def layer_edit(self, hide):
+        row = self.layers.currentRow()
+        if row < 0:
+            return
+        i = len(self.arts) - row - 1
+        o = self.arts[i].o
+        if hide:
+            o["hidden"] = not o.get("hidden")
+        else:
+            name, ok = QInputDialog.getText(
+                self, "Layer", "Name", text=o.get("layerName", o["kind"])
+            )
+            if not ok:
+                return
+            o["layerName"] = name.strip()
+        self.change([] if o.get("hidden") else [i])
+        self.layers.setCurrentRow(row)
+
+    def clear_guides(self):
+        self.page.pop("customGuides", None)
+        self.change()
+
+    def scale_selection(self):
+        objs = [a.o for a in self.selected() if not a.o["locked"]]
+        if not objs:
+            return
+        percent, ok = QInputDialog.getDouble(
+            self, "Scale selection", "Scale (%)", 100, 1, 1000, 2
+        )
+        if not ok:
+            return
+        scale = percent / 100
+        for k in ("x", "y"):
+            origin = min(o[k] for o in objs)
+            for o in objs:
+                o[k] = origin + (o[k] - origin) * scale
+        for o in objs:
+            for k in (
+                "w",
+                "h",
+                "size",
+                "spacing",
+                "gap",
+                "weight",
+                "minorWeight",
+                "marginOffset",
+                "xPitch",
+                "xWeight",
+            ):
+                if k in o:
+                    o[k] *= scale
+        self.change([i for i, a in enumerate(self.arts) if a.isSelected()])
 
     def nudge(self, x, y):
         indices = []
