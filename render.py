@@ -1,0 +1,608 @@
+from PySide6.QtCore import *
+from PySide6.QtGui import *
+from model import *
+import pikepdf
+from functools import lru_cache
+
+PT = 72 / 25.4
+S = 10
+
+
+def fonts():
+    for f in (ROOT / "fonts").glob("*.ttf"):
+        QFontDatabase.addApplicationFont(str(f))
+
+
+def size(c, p):
+    return p.get("w", c["w"]), p.get("h", c["h"])
+
+
+def shift(c, p, n):
+    return 0 if "w" in p or n % 2 == 0 else c["gutter"]
+
+
+def rect(o):
+    return QRectF(0, 0, o["w"] * S, o["h"] * S)
+
+
+def matrix(o, dx):
+    t = QTransform()
+    t.translate((o["x"] + dx + o["w"] / 2) * S, (o["y"] + o["h"] / 2) * S)
+    t.rotate(o["angle"])
+    t.translate(-o["w"] * S / 2, -o["h"] * S / 2)
+    return t
+
+
+def objects(d, p):
+    return (
+        []
+        if not uses_master(p) or "w" in p or p is d["master"]
+        else master_for(d, p)["items"]
+    ) + p["items"]
+
+
+def font(o):
+    f = QFont(o["font"])
+    f.setFamilies(
+        [
+            o["font"],
+            "Noto Sans Meetei Mayek",
+            "Noto Sans Bengali",
+            "Noto Sans Devanagari",
+        ]
+    )
+    f.setPixelSize(max(1, round(o["size"] * S / PT)))
+    f.setBold(o["bold"])
+    f.setItalic(o.get("italic", False))
+    f.setUnderline(o.get("underline", False))
+    f.setKerning(o.get("kerning", True))
+    f.setLetterSpacing(QFont.AbsoluteSpacing, o.get("tracking", 0) * S / PT)
+    f.setWordSpacing(o.get("wordSpace", 0) * S / PT)
+    f.setHintingPreference(QFont.PreferNoHinting)
+    return f
+
+
+def flags(o):
+    return int(
+        Qt.AlignVCenter
+        | {"Left": Qt.AlignLeft, "Right": Qt.AlignRight, "Center": Qt.AlignHCenter}[
+            o["align"]
+        ]
+    ) | int(Qt.TextWordWrap)
+
+
+def label(o, n):
+    t = o["text"].replace("{page}", str(n))
+    return t.upper() if o.get("caps") else t
+
+
+@lru_cache(32)
+def picture(data):
+    return QImage.fromData(data)
+
+
+def cropped(img, o):
+    x, y, u, v = o["crop"]
+    return img.copy(
+        round(img.width() * x / 100),
+        round(img.height() * y / 100),
+        max(1, round(img.width() * u / 100)),
+        max(1, round(img.height() * v / 100)),
+    )
+
+
+class Paint:
+    def __init__(self, d, assets, press=False):
+        self.d = d
+        self.c = d["config"]
+        self.assets = assets
+        self.profile = None
+        if press and "press.icc" in assets:
+            self.profile = QColorSpace.fromIccProfile(assets["press.icc"])
+            if (
+                not self.profile.isValid()
+                or self.profile.colorModel() != QColorSpace.ColorModel.Cmyk
+            ):
+                raise ValueError("Select a valid CMYK printer profile.")
+            self.transform = QColorSpace(QColorSpace.SRgb).transformationToColorSpace(
+                self.profile
+            )
+
+    def col(self, s):
+        if s.startswith("cmyk "):
+            return QColor.fromCmykF(*[float(x) / 100 for x in s.split()[1:]])
+        c = QColor(s)
+        return self.transform.map(c) if self.profile else c
+
+    def calendar(self, p, o, w, h):
+        c = self.c
+        mo = o["month"]
+        year = o.get("year", c["year"])
+        labels = lambda i: " / ".join(c["labels"][l][i] for l in c["langs"])
+        cell = w / 7
+        row = h / 8
+
+        def put(i, j, s, colour, ratio):
+            f = font(dict(font="Noto Sans", size=10, bold=False))
+            f.setPixelSize(max(1, int(min(row * ratio, cell * 0.42))))
+            width = w if j < 0 else cell
+            fm = QFontMetricsF(f)
+            f.setPixelSize(
+                max(
+                    1,
+                    int(
+                        f.pixelSize()
+                        * min(1, width * 0.94 / max(1, fm.horizontalAdvance(s)))
+                    ),
+                )
+            )
+            p.setFont(f)
+            p.setPen(self.col(colour))
+            p.drawText(QRectF(max(j, 0) * cell, i * row, width, row), Qt.AlignCenter, s)
+
+        put(0, -1, labels(mo - 1) + "  " + str(year), o["colour"], 0.62)
+        for j in range(7):
+            put(1, j, labels(j + 12) if w > 700 else "MTWTFSS"[j], ACC, 0.42)
+        for i, week in enumerate(calendar.monthcalendar(year, mo)):
+            for j, day in enumerate(week):
+                if day:
+                    holiday = c["holidays"].get(dt.date(year, mo, day).isoformat())
+                    put(
+                        i + 2,
+                        j,
+                        str(day),
+                        ACC if holiday or j == 6 else o["colour"],
+                        0.45,
+                    )
+                    if w > 700 and holiday:
+                        put(i + 2.32, j, holiday, ACC, 0.16)
+
+    def ruling(self, p, o, w, h):
+        k = o["kind"]
+        pitch = o["spacing"] * S
+        sw = o["weight"] * S
+        inset = sw / 2
+        main = self.col(o["colour"])
+        accent = self.col(o["accent"])
+
+        def pen(colour, weight=sw, dash=False):
+            stroke = QPen(colour, weight)
+            stroke.setCapStyle(Qt.FlatCap)
+            if dash:
+                stroke.setDashPattern([1.6 * S / weight, 1.2 * S / weight])
+            p.setPen(stroke)
+
+        if k in ("Music", "Hindi", "Custom"):
+            offsets = (
+                [0, 2, 4, 6, 8]
+                if k == "Music"
+                else (
+                    [0, 2, 6, 8]
+                    if k == "Hindi"
+                    else list(map(float, o["offsets"].split(",")))
+                )
+            )
+            for i in range(int(h / pitch) + 1):
+                if i * pitch + max(offsets) * S + sw > h:
+                    break
+                for j, offset in enumerate(offsets):
+                    pen(accent if k == "Hindi" and j == 1 else main)
+                    z = inset + i * pitch + offset * S
+                    p.drawLine(QLineF(0, z, w, z))
+            return
+        if k in (
+            "Ledger",
+            "Cashbook",
+            "Geometry",
+            "Engineering",
+            "Log",
+            "SemiLog",
+            "Iso",
+        ):
+            import math
+
+            if k == "Iso":
+                pen(main)
+                for i in range(int(h / pitch) + 1):
+                    p.drawLine(QLineF(0, i * pitch, w, i * pitch))
+                for sign in [-1, 1]:
+                    for i in range(-int(h / pitch) - 1, int((w + h) / pitch) + 2):
+                        x = i * pitch * 2 / math.sqrt(3)
+                        p.drawLine(QLineF(x, 0, x + sign * h / math.sqrt(3), h))
+                return
+            for axis, length in enumerate((h, w)):
+                step = o.get("xPitch", 5) * S if axis else pitch
+                if axis and k in ("Ledger", "Cashbook"):
+                    step = w / (6 if k == "Ledger" else 4)
+                for i in range(int(length / step) + 1):
+                    for j in range(
+                        10
+                        if k == "Engineering"
+                        else 9 if k in ("Log", "SemiLog") else 1
+                    ):
+                        fraction = (
+                            math.log10(j + 1)
+                            if k == "Log" or k == "SemiLog" and axis
+                            else j / 10
+                        )
+                        z = (i + fraction) * step
+                        if z > length:
+                            continue
+                        pen(
+                            main if not j else accent,
+                            (o.get("xWeight", 0.16) * S if axis else sw)
+                            * (0.45 if j else 1),
+                        )
+                        p.drawLine(QLineF(z, 0, z, h) if axis else QLineF(0, z, w, z))
+            return
+        if k in ("Grid", "Graph", "Dots"):
+            nx = max(0, int((w - sw) / pitch))
+            ny = max(0, int((h - sw) / pitch))
+            if k == "Dots":
+                pen(main, sw * 2)
+                dot = p.pen()
+                dot.setCapStyle(Qt.RoundCap)
+                p.setPen(dot)
+                for j in range(ny + 1):
+                    p.drawPoints(
+                        [
+                            QPointF(
+                                (w - nx * pitch) / 2 + i * pitch,
+                                (h - ny * pitch) / 2 + j * pitch,
+                            )
+                            for i in range(nx + 1)
+                        ]
+                    )
+                return
+            divisions = o["divisions"] if k == "Graph" else 1
+            step = pitch / divisions
+            nx = max(0, int((w - sw) / step))
+            ny = max(0, int((h - sw) / step))
+            if not nx or not ny:
+                return
+            for minor in ([True, False] if divisions > 1 else [False]):
+                pen(accent, o["minorWeight"] * S) if minor else pen(main)
+                for vertical, count in [(True, nx), (False, ny)]:
+                    for i in range(count + 1):
+                        if bool(i % divisions) != minor:
+                            continue
+                        z = inset + i * step
+                        p.drawLine(
+                            QLineF(z, 0, z, ny * step + sw)
+                            if vertical
+                            else QLineF(0, z, nx * step + sw, z)
+                        )
+            return
+        count = GROUPS.get(k, 1)
+        gap = o["gap"] * S
+        repeat = max(pitch, (count - 1) * gap + sw)
+        groups = max(0, int((h - sw - (count - 1) * gap) // repeat) + 1)
+        for j in range(groups):
+            for i in range(count):
+                z = inset + j * repeat + i * gap
+                outer = k == "Four-line" and i in (0, 3)
+                pen(
+                    accent if outer else main,
+                    sw,
+                    k == "Dashed" or (k == "Primary" and i == 1),
+                )
+                p.drawLine(QLineF(0, z, w, z))
+        if k == "Margin":
+            x = o["marginOffset"] * S
+            pen(accent)
+            p.drawLine(QLineF(x, 0, x, h))
+
+    def item(self, p, o, n):
+        k = o["kind"]
+        r = rect(o)
+        w, h = r.width(), r.height()
+        colour = self.col(o.get("colour", INK))
+        p.save()
+        if o.get("shadow"):
+            p.fillRect(r.translated(9, 9), QColor(10, 20, 30, 48))
+        p.setClipRect(r, Qt.IntersectClip)
+        if o.get("mask"):
+            mask = QPainterPath()
+            mask.addEllipse(r)
+            p.setClipPath(mask, Qt.IntersectClip)
+        brush = QBrush(colour)
+        if o.get("gradient"):
+            grad = QLinearGradient(0, 0, w, h)
+            grad.setColorAt(0, colour)
+            grad.setColorAt(1, self.col(o["gradient"]))
+            brush = QBrush(grad)
+        p.setOpacity(o.get("opacity", 100) / 100)
+        p.setPen(QPen(colour, o.get("weight", 0.2) * S))
+        if k in ["SVG", "Code", "Cells"]:
+            from publishing import draw_special
+
+            draw_special(p, o, w, h, self)
+        elif o.get("rulingVersion"):
+            self.ruling(p, o, w, h)
+        elif k == "Text":
+            p.setPen(colour)
+            p.setFont(font(o))
+            p.drawText(r, flags(o), label(o, n))
+        elif k == "Calendar":
+            self.calendar(p, o, w, h)
+        elif k == "Image":
+            im = cropped(picture(self.assets[o["key"]]), o)
+            if im.colorSpace().isValid():
+                im = im.convertedToColorSpace(QColorSpace.SRgb)
+            p.drawImage(r, im)
+        elif k == "Path":
+            pts = [QPointF(x * w, y * h) for x, y in o["points"]]
+            path = QPainterPath(pts[0])
+            if o.get("bezier"):
+                for i in range(1, len(pts), 3):
+                    path.cubicTo(*pts[i : i + 3])
+            for i, v in enumerate([] if o.get("bezier") else pts[1:], 1):
+                if o.get("smooth") and i < len(pts) - 1:
+                    path.quadTo(v, (v + pts[i + 1]) / 2)
+                else:
+                    path.lineTo(v)
+            if o["filled"]:
+                path.closeSubpath()
+                p.fillPath(path, brush)
+            else:
+                p.drawPath(path)
+        elif k == "Rectangle":
+            p.fillRect(r, brush)
+        elif k == "Ellipse":
+            p.setBrush(brush)
+            p.drawEllipse(r)
+        elif k == "Line":
+            p.drawLine(QPointF(0, h / 2), QPointF(w, h / 2))
+        elif k == "Border":
+            a = o["weight"] * S / 2
+            p.drawRect(r.adjusted(a, a, -a, -a))
+        else:
+            a = o["spacing"] * S
+            if k == "Dots":
+                p.setBrush(colour)
+                p.setPen(Qt.NoPen)
+                for i in range(1, int(w / a) + 1):
+                    for j in range(1, int(h / a) + 1):
+                        p.drawEllipse(
+                            QPointF(i * a, j * a), o["weight"] * S, o["weight"] * S
+                        )
+            else:
+                for axis, length in enumerate([h, w]):
+                    if axis and k not in ("Grid", "Graph", "Table"):
+                        continue
+                    step = (
+                        length / o["rows" if not axis else "cols"]
+                        if k == "Table"
+                        else a / (5 if k == "Graph" else 1)
+                    )
+                    for i in range(int(length / step + 0.001) + 1):
+                        if k == "Graph":
+                            p.setPen(
+                                QPen(colour, o["weight"] * S * (0.35 if i % 5 else 1))
+                            )
+                        for delta in {
+                            "Double": [0, 0.35],
+                            "Four-line": [0, 0.2, 0.4, 0.6],
+                        }.get(k, [0]):
+                            z = (i + delta) * step
+                            p.drawLine(
+                                QLineF(z, 0, z, h) if axis else QLineF(0, z, w, z)
+                            )
+        p.restore()
+
+    def draw(self, p, page, n):
+        p.setRenderHints(
+            QPainter.Antialiasing
+            | QPainter.TextAntialiasing
+            | QPainter.SmoothPixmapTransform
+        )
+        n = page.get("folio", n)
+        for o in objects(self.d, page):
+            p.save()
+            p.setTransform(matrix(o, shift(self.c, page, n)), True)
+            self.item(p, o, n)
+            p.restore()
+
+    def raster(self, page, n, dpi=96):
+        w, h = size(self.c, page)
+        if w * h * (dpi / 25.4) ** 2 > 120000000:
+            raise ValueError("Image too large. Reduce page size.")
+        im = QImage(round(w * dpi / 25.4), round(h * dpi / 25.4), QImage.Format_RGB32)
+        im.fill(Qt.white)
+        im.setDotsPerMeterX(round(dpi / 0.0254))
+        im.setDotsPerMeterY(round(dpi / 0.0254))
+        p = QPainter(im)
+        try:
+            p.scale(dpi / 254, dpi / 254)
+            self.draw(p, page, n)
+        finally:
+            p.end()
+        return im
+
+    def pdf(self, path, pages, press=True):
+        c = self.c
+        buf = QByteArray()
+        device = QBuffer(buf)
+        device.open(QIODevice.WriteOnly)
+        writer = QPdfWriter(device)
+        writer.setResolution(2540)
+        writer.setTitle(c["title"])
+        if press:
+            writer.setColorModel(QPdfWriter.ColorModel.CMYK)
+        b = c["bleed"] if press else 0
+        pad = b + 6 if press else 0
+        p = QPainter()
+        try:
+            for i, page in enumerate(pages):
+                w, h = size(c, page)
+                a = w + 2 * pad
+                z = h + 2 * pad
+                ps = QPageSize(
+                    QSizeF(a, z), QPageSize.Millimeter, "Omega", QPageSize.ExactMatch
+                )
+                writer.setPageLayout(
+                    QPageLayout(
+                        ps, QPageLayout.Portrait, QMarginsF(), QPageLayout.Millimeter
+                    )
+                )
+                if i == 0:
+                    if not p.begin(writer):
+                        raise OSError("PDF writer failed")
+                elif not writer.newPage():
+                    raise OSError("Cannot add PDF page")
+                p.save()
+                p.setRenderHint(QPainter.LosslessImageRendering)
+                p.scale(10, 10)
+                p.translate(pad * S, pad * S)
+                p.save()
+                p.setClipRect(QRectF(-b * S, -b * S, (w + 2 * b) * S, (h + 2 * b) * S))
+                self.draw(p, page, i + 1)
+                p.restore()
+                if press:
+                    p.setPen(QPen(QColor.fromCmyk(0, 0, 0, 255), 1))
+                    for x, s in [(0, -1), (w, 1)]:
+                        for y, t in [(0, -1), (h, 1)]:
+                            p.drawLine(
+                                QLineF(
+                                    (x + s * (b + 1)) * S,
+                                    y * S,
+                                    (x + s * (b + 5)) * S,
+                                    y * S,
+                                )
+                            )
+                            p.drawLine(
+                                QLineF(
+                                    x * S,
+                                    (y + t * (b + 1)) * S,
+                                    x * S,
+                                    (y + t * (b + 5)) * S,
+                                )
+                            )
+                p.restore()
+                if i % 10 == 0:
+                    QCoreApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        finally:
+            if p.isActive():
+                p.end()
+        device.close()
+        import io
+
+        with pikepdf.open(io.BytesIO(bytes(buf))) as pdf:
+            for sheet, page in zip(pdf.pages, pages):
+                if press:
+                    for image in sheet.get_images().values():
+                        if image.get("/ColorSpace") == pikepdf.Name.DeviceRGB:
+                            from PIL import ImageCms
+
+                            rgb = pikepdf.PdfImage(image).as_pil_image().convert("RGB")
+                            if self.profile:
+                                converted = ImageCms.profileToProfile(
+                                    rgb,
+                                    ImageCms.createProfile("sRGB"),
+                                    ImageCms.ImageCmsProfile(
+                                        io.BytesIO(self.assets["press.icc"])
+                                    ),
+                                    outputMode="CMYK",
+                                )
+                            else:
+                                converted = rgb.convert("CMYK")
+                            image.write(converted.tobytes())
+                            image.ColorSpace = pikepdf.Name.DeviceCMYK
+                w, h = size(c, page)
+
+                def bounds(u):
+                    return [
+                        round(x * PT, 5)
+                        for x in (pad - u, pad - u, w + pad + u, h + pad + u)
+                    ]
+
+                delta = (h + 2 * pad) * PT - float(sheet.MediaBox[3])
+                sheet.contents_add(f"1 0 0 1 0 {delta:.6f} cm\n".encode(), prepend=True)
+                sheet.MediaBox = bounds(pad)
+                sheet.TrimBox = bounds(0)
+                sheet.BleedBox = bounds(b)
+            if press and self.profile:
+                stream = pdf.make_stream(self.assets["press.icc"])
+                stream.N = 4
+                pdf.Root.OutputIntents = [
+                    pikepdf.Dictionary(
+                        Type=pikepdf.Name.OutputIntent,
+                        S=pikepdf.Name.GTS_PDFX,
+                        OutputConditionIdentifier=self.profile.description()
+                        or "Custom CMYK",
+                        DestOutputProfile=stream,
+                    )
+                ]
+            pdf.save(str(path))
+
+
+def preflight(d, assets, mode="Both"):
+    c = d["config"]
+    warnings = set()
+    if "units" in d:
+        try:
+            validate_sections(d)
+        except ValueError as e:
+            warnings.add(str(e))
+    if c["bleed"] < 3:
+        warnings.add("Bleed below 3 mm")
+    if "press.icc" not in assets:
+        warnings.add("Generic CMYK conversion • no printer profile selected")
+    families = set(QFontDatabase.families())
+    for i, page in enumerate(d["pages"] + d["covers"] if mode == "Both" else d[mode]):
+        w, h = size(c, page)
+        for o in objects(d, page):
+            msg = ""
+            if "plate" in o:
+                warnings.add(
+                    "Named inks require Prepress → Named separations PDF. Other exports use process colours."
+                )
+            if o["kind"] == "SVG":
+                warnings.add(
+                    "Check SVG colour spaces and fonts externally before press."
+                )
+            if min(o["w"], o["h"]) <= 0:
+                msg = "Invalid dimensions"
+            if o["kind"] == "Image":
+                im = picture(assets.get(o["key"], b""))
+                if im.isNull():
+                    msg = "Missing image"
+                elif (
+                    min(
+                        im.width() * o["crop"][2] / o["w"],
+                        im.height() * o["crop"][3] / o["h"],
+                    )
+                    * 0.254
+                    < 300
+                ):
+                    msg = "Image below 300 dpi"
+            if o["kind"] == "Text":
+                if o["font"] not in families:
+                    msg = "Missing font " + o["font"]
+                else:
+                    a = QFontMetricsF(font(o)).boundingRect(
+                        rect(o), flags(o), label(o, page.get("folio", i + 1))
+                    )
+                    if a.height() > o["h"] * S + 1 or a.width() > o["w"] * S + 1:
+                        msg = "Text overflow • " + o["text"][:24]
+            r = matrix(o, shift(c, page, i + 1)).mapRect(rect(o))
+            b = c["bleed"] * S
+            if any(
+                -b + 0.01 < v <= 0.01
+                for v in [r.left(), r.top(), w * S - r.right(), h * S - r.bottom()]
+            ):
+                warnings.add(
+                    page["name"] + " • Artwork touches trim without full bleed"
+                )
+            trim = QRectF(0, 0, w * S, h * S)
+            if o["kind"] in ("Text", "Calendar", "Code", "Cells") and not trim.contains(
+                r
+            ):
+                warnings.add(f"{i+1} {page['name']} • Text clipped at trim")
+            elif not trim.adjusted(-b, -b, b, b).contains(r) and not r.contains(trim):
+                warnings.add(f"{i+1} {page['name']} • Artwork extends beyond bleed")
+            if not r.intersects(trim):
+                msg = "Object outside trim"
+            if msg:
+                warnings.add(f"{i+1} {page['name']} • {msg}")
+    return sorted(warnings)

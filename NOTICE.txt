@@ -1,0 +1,14 @@
+Omega uses unmodified dynamically loaded Qt, PySide6 and Shiboken 6.9.3 libraries
+under LGPLv3. See licenses/ and the package metadata. You may replace those
+libraries and reverse engineer for debugging your modifications to them.
+Corresponding source archives:
+https://download.qt.io/archive/qt/6.9/6.9.3/single/
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.9.3-src/
+Noto fonts are distributed under the SIL Open Font License (fonts/LICENSE.txt).
+The Windows build includes Python 3.12.10 (LICENSE.txt), pikepdf (MPL 2.0,
+https://github.com/pikepdf/pikepdf/tree/v10.19.0), Pillow, packaging and lxml.
+See the respective dist-info directories for their license files and metadata.
+Calendar data adapted from holidays 0.111 (Vacanza). See licenses/holidays.txt and licenses/holidays-contributors.txt for attribution.
+PDF placement uses pypdfium2 4.30.0 and PDFium (see pypdfium2-4.30.0.dist-info
+for the third-party notices and licensing terms). QR and Code 128 use
+qrcode 8.2 and python-barcode 0.16.1, with licenses in their dist-info folders.
