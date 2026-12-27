@@ -161,6 +161,11 @@ class Setup(QDialog):
         if not insert:
             self.tab("Sections")
 
+            self.fromHour = num(8, 0, 23, 0)
+            self.untilHour = num(18, 1, 24, 0)
+            self.highlight = check("Highlight Sundays and holidays", True)
+            self.adjacent = check("Previous and next mini calendars", False)
+
             def main_count():
                 kind = KINDS[self.fields["kind"].currentIndex()]
                 if kind in KINDS[:6]:
@@ -197,9 +202,9 @@ class Setup(QDialog):
             for option in self.extra.values():
                 self.form.addRow(option)
             self.form.addRow("Appointment minutes • 0 off", self.minutes)
-            self.form.addRow(
-                QLabel("Appointments run from 08:00 to 18:00 on single-day pages.")
-            )
+            self.form.addRow("Start / end hour", row(self.fromHour, self.untilHour))
+            self.form.addRow(self.highlight)
+            self.form.addRow(self.adjacent)
             self.tab("Cover")
             c.setdefault("theme", "Classic")
             self.choice("theme", "Design collection", ["Classic", *THEMES])
@@ -246,6 +251,11 @@ class Setup(QDialog):
             self.second = combo(["None", *LANG])
             self.form.addRow("Primary", self.first)
             self.form.addRow("Secondary", self.second)
+            self.more = [combo(["None", *LANG]) for _ in range(3)]
+            for i, item in enumerate(self.more, 3):
+                self.form.addRow(f"Language {i}", item)
+            self.digits = combo(["Latin", "Meitei Mayek", "Bengali", "Devanagari"])
+            self.form.addRow("Calendar digits", self.digits)
             self.editors = {}
             self.language = combo(LANG)
             stack = QStackedWidget()
@@ -386,6 +396,10 @@ class Setup(QDialog):
             start=self.startDate.date().toString("yyyy-MM-dd"),
             end=self.endDate.date().toString("yyyy-MM-dd"),
             minutes=int(self.minutes.currentText()),
+            fromHour=self.fromHour.value(),
+            untilHour=self.untilHour.value(),
+            highlight=self.highlight.isChecked(),
+            adjacent=self.adjacent.isChecked(),
             **{k: f.isChecked() for k, f in self.extra.items()},
         )
 
@@ -424,10 +438,11 @@ class Setup(QDialog):
                 c["langs"] = list(
                     dict.fromkeys(
                         LANG[x.currentText()]
-                        for x in [self.first, self.second]
+                        for x in [self.first, self.second, *self.more]
                         if x.currentText() in LANG
                     )
                 )
+                c["digits"] = self.digits.currentText()
                 for lang, e in self.editors.items():
                     labels = e.toPlainText().strip().splitlines()
                     if len(labels) != 19:

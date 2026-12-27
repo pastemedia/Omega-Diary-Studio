@@ -357,6 +357,11 @@ class Canvas(QGraphicsView):
         if t:
             for y in [t, h - t]:
                 p.drawLine(QLineF(0, y * S, w * S, y * S))
+        if c.get("baseline", 0) >= 0.1:
+            p.setPen(QPen(QColor(72, 120, 190, 95), 0, Qt.DotLine))
+            for i in range(int((h - 2 * m) / c["baseline"]) + 1):
+                y = (m + i * c["baseline"]) * S
+                p.drawLine(QLineF(m * S, y, (w - m) * S, y))
         p.setPen(QPen(QColor("#9852c0"), 0, Qt.DashLine))
         for axis, v in a.page.get("customGuides", []):
             p.drawLine(
@@ -634,6 +639,7 @@ class Studio(QMainWindow):
                 "",
                 k in ["Interior PDF", "Cover PDF"],
             )
+        self.baseline = action(edit, "Baseline grid…", self.set_baseline)
         self.guides = check("Guides", True)
         self.smart = check("Smart align", True)
         self.snap = check("Snap 1 mm", False)
@@ -1129,6 +1135,10 @@ class Studio(QMainWindow):
             f.addRow(button("Edit path nodes…", lambda: vector_edit(self, a)))
         if "text" in o:
             f.addRow(button("Edit text…", self.edit_text))
+            f.addRow(button("Style selected words…", lambda: self.format_words(o)))
+            curve = num(o.get("arc", 0), -150, 150, 0)
+            curve.valueChanged.connect(lambda v: update("arc", v))
+            f.addRow("Arc (degrees)", curve)
             fam = QFontComboBox()
             fam.setCurrentFont(QFont(o["font"]))
             fam.currentFontChanged.connect(lambda v: update("font", v.family()))
@@ -1140,12 +1150,16 @@ class Studio(QMainWindow):
             align.currentTextChanged.connect(lambda v: update("align", v))
             f.addRow("Align", align)
             for k, name in [
+                ("autoFit", "Shrink to fit"),
+                ("liga", "Standard ligatures"),
+                ("smcp", "Small capitals"),
+                ("tnum", "Tabular figures"),
                 ("italic", "Italic"),
                 ("underline", "Underline"),
                 ("caps", "Uppercase"),
                 ("kerning", "Kerning"),
             ]:
-                flag = check(name, o.get(k, k == "kerning"))
+                flag = check(name, o.get(k, k in ("kerning", "liga")))
                 flag.toggled.connect(lambda v, key=k: update(key, v))
                 f.addRow(flag)
             for k, name in [
@@ -1212,6 +1226,44 @@ class Studio(QMainWindow):
             f.addRow(button("Visual crop…", lambda: visual_crop(self, o, update)))
             f.addRow(button("Crop by percentage…", crop))
 
+    def format_words(self, o):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Select words to style")
+        layout = QVBoxLayout(dialog)
+        sample = QPlainTextEdit(o["text"])
+        sample.setReadOnly(True)
+        layout.addWidget(sample)
+        family = QFontComboBox()
+        family.setCurrentFont(font(o))
+        colour = QLineEdit(self.paint.col(o["colour"]).name())
+        layout.addWidget(row(family, colour))
+
+        def apply():
+            cursor = sample.textCursor()
+            if not cursor.hasSelection() or not QColor(colour.text()).isValid():
+                return QMessageBox.warning(
+                    dialog, "Text", "Select a range and enter a valid colour."
+                )
+            o.setdefault("spans", []).append(
+                dict(
+                    start=cursor.selectionStart(),
+                    length=cursor.selectionEnd() - cursor.selectionStart(),
+                    font=family.currentFont().family(),
+                    colour=colour.text(),
+                )
+            )
+            dialog.accept()
+
+        def clear():
+            o.pop("spans", None)
+            dialog.accept()
+
+        layout.addWidget(
+            row(button("Clear ranges", clear), button("Apply to selection", apply))
+        )
+        if dialog.exec():
+            self.change()
+
     def edit_text(self):
         if not self.selected():
             return
@@ -1231,6 +1283,8 @@ class Studio(QMainWindow):
             " ".join(o["text"] for o in frames),
         )
         if ok:
+            for frame in frames:
+                frame.pop("spans", None)
             publishing.reflow_text(frames, s)
             self.change([self.arts.index(a)])
 
@@ -1434,6 +1488,21 @@ class Studio(QMainWindow):
             o["layerName"] = name.strip()
         self.change([] if o.get("hidden") else [i])
         self.layers.setCurrentRow(row)
+
+    def set_baseline(self):
+        c = self.doc["config"]
+        pitch, ok = QInputDialog.getDouble(
+            self,
+            "Baseline grid",
+            "Pitch in mm (0 hides grid)",
+            c.get("baseline", 0),
+            0,
+            100,
+            2,
+        )
+        if ok:
+            c["baseline"] = pitch
+            self.change()
 
     def clear_guides(self):
         self.page.pop("customGuides", None)

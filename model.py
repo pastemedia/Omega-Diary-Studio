@@ -238,6 +238,17 @@ def make_covers(c, n):
     return pages
 
 
+def numerals(value, c):
+    zero = {"Meitei Mayek": "꯰", "Bengali": "০", "Devanagari": "०"}.get(c.get("digits"))
+    return (
+        str(value)
+        if not zero
+        else str(value).translate(
+            str.maketrans("0123456789", "".join(chr(ord(zero) + i) for i in range(10)))
+        )
+    )
+
+
 def generate_content(c):
     k, y = c["kind"], c["year"]
     m = c["margin"]
@@ -314,6 +325,7 @@ def generate_content(c):
                 for i, d in enumerate(part):
                     if not d:
                         continue
+                    first_item = len(a)
                     top = i * height
                     holiday = c["holidays"].get(d.isoformat(), "")
                     local = c.get("traditional", {}).get(d.isoformat())
@@ -327,7 +339,7 @@ def generate_content(c):
                     )
                     if step < 7:
                         mini = c["mini"] and step == 1 and w >= 100 and h >= 115
-                        u = w * 0.65 if mini else w
+                        u = w * (0.50 if c.get("adjacent") else 0.65) if mini else w
                         a.extend(
                             [
                                 text(f"{d.day:02}", m, m + top, u, 15, 28, ACC, True),
@@ -347,10 +359,33 @@ def generate_content(c):
                             ]
                         )
                         if mini:
-                            a.append(
-                                month(m + w * 0.67, m + top, w * 0.33, 31, d.month)
-                            )
-                            a[-1]["year"] = d.year
+                            if c.get("adjacent"):
+                                for j, delta in enumerate([-1, 1]):
+                                    yy, mm = divmod(
+                                        d.year * 12 + d.month - 1 + delta, 12
+                                    )
+                                    if 1 <= yy <= 9999:
+                                        a.append(
+                                            dict(
+                                                month(
+                                                    m + w * (0.51 + j * 0.25),
+                                                    m + top,
+                                                    w * 0.24,
+                                                    30,
+                                                    mm + 1,
+                                                ),
+                                                year=yy,
+                                            )
+                                        )
+                            else:
+                                a.append(
+                                    dict(
+                                        month(
+                                            m + w * 0.67, m + top, w * 0.33, 31, d.month
+                                        ),
+                                        year=d.year,
+                                    )
+                                )
                         start = 33
                         if c.get("moon"):
                             a.append(text(lunar(d), m, m + top + start, w, 6, 8, INK))
@@ -375,7 +410,15 @@ def generate_content(c):
                                 )
                             )
                         elif c.get("minutes", 0) and step == 1:
-                            times = list(range(8 * 60, 18 * 60, int(c["minutes"])))
+                            times = list(
+                                range(
+                                    c.get("fromHour", 8) * 60,
+                                    c.get("untilHour", 18) * 60,
+                                    int(c["minutes"]),
+                                )
+                            )
+                            if not times:
+                                raise ValueError("End hour must be after start hour.")
                             pitch = (height - start - 2) / len(times)
                             if pitch < 3:
                                 raise ValueError(
@@ -406,6 +449,8 @@ def generate_content(c):
                                 )
                         else:
                             a.append(lines(top + start, top + height - 2))
+                    if c.get("highlight") and (holiday or d.weekday() == 6):
+                        a[first_item]["colour"] = "#b0313b"
                 add(
                     next((d.isoformat() for d in part if d), "Notes"),
                     a or [lines(0, h - 8)],
@@ -561,6 +606,17 @@ def generate_content(c):
                         text("Date    __________________", m, m + 12, w, 8, 9, ACC)
                     )
             add(k, a)
+    if k in KINDS[:6]:
+        for pg in pages:
+            roles = {}
+            for obj in pg["items"]:
+                kind = obj["kind"]
+                roles[kind] = roles.get(kind, 0) + 1
+                obj["templateRole"] = kind + str(roles[kind])
+                if obj["kind"] == "Text":
+                    obj["dateLabel"] = True
+                    if len(c["langs"]) > 1:
+                        obj["autoFit"] = True
     if k == "Week spread":
         add("Notes", [lines(0, h - 8)])
     master = page(

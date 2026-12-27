@@ -456,7 +456,7 @@ def regenerate(s):
     year, ok = QInputDialog.getInt(
         s,
         "Generate a new edition",
-        "New starting year • regenerates main pages, keeps masters, covers and other sections",
+        "New year • reuses matching layouts and added artwork. Check changed dates and reload annual events.",
         c["year"] + 1,
         1,
         9998,
@@ -472,6 +472,7 @@ def regenerate(s):
                 year=y, day=min(d.day, calendar.monthrange(y, d.month)[1])
             ).isoformat()
     c["year"] = year
+    c.pop("traditional", None)
     first, last = interval(c)
     c["holidays"] = {
         k: v
@@ -490,6 +491,7 @@ def regenerate(s):
     d = copy.deepcopy(source)
     d["config"] = c
     body = generate(c)
+    carry_designs(source, body)
     d["pages"] = [p for p in d["pages"] if p["section"] != "Main"] + [
         p for p in body["pages"] if p["section"] == "Main"
     ]
@@ -499,3 +501,51 @@ def regenerate(s):
                 o["text"] = str(year)
     rebind(d)
     s.host.create().start(d, s.assets.copy())
+
+
+def carry_designs(source, body):
+    """Reapply layout changes to corresponding dates, retaining fresh date text."""
+    old = generate(copy.deepcopy(source["config"]))
+
+    def key(p):
+        if p.get("dividerKey"):
+            return ("divider", p["dividerKey"][-2:])
+        if p.get("dates") and source["config"]["kind"] == "Daily":
+            return ("day", p["dates"][0][5:])
+        return ("folio", p["folio"])
+
+    original = {key(p): p for p in old["pages"] if p["section"] == "Main"}
+    current = {key(p): p for p in source["pages"] if p["section"] == "Main"}
+    for pg in body["pages"]:
+        if pg["section"] != "Main" or pg.get("padding"):
+            continue
+        prior = current.get(key(pg))
+        base = original.get(key(pg))
+        if not prior or not base:
+            continue
+        for k in ("masterName", "customGuides"):
+            if k in prior:
+                pg[k] = copy.deepcopy(prior[k])
+        baseline = {o["templateRole"]: o for o in base["items"] if "templateRole" in o}
+        target = {o["templateRole"]: o for o in pg["items"] if "templateRole" in o}
+        existing = set()
+        for i, o in enumerate(prior["items"]):
+            role = o.get("templateRole")
+            if (
+                not role
+                and "dates" not in prior
+                and i < len(base["items"])
+                and base["items"][i]["kind"] == o["kind"]
+            ):
+                role = base["items"][i].get("templateRole")
+            if not role or role in existing:
+                pg["items"].append(copy.deepcopy(o))
+                continue
+            existing.add(role)
+            if role in target and role in baseline:
+                for k, v in o.items():
+                    if (
+                        k not in ("text", "year", "month", "indexKey", "templateRole")
+                        and baseline[role].get(k) != v
+                    ):
+                        target[role][k] = copy.deepcopy(v)

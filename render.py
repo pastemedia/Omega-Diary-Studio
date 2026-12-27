@@ -59,6 +59,10 @@ def font(o):
     f.setKerning(o.get("kerning", True))
     f.setLetterSpacing(QFont.AbsoluteSpacing, o.get("tracking", 0) * S / PT)
     f.setWordSpacing(o.get("wordSpace", 0) * S / PT)
+    if hasattr(f, "setFeature"):
+        for tag in ("liga", "smcp", "tnum"):
+            if tag in o:
+                f.setFeature(QFont.Tag(tag), int(o[tag]))
     f.setHintingPreference(QFont.PreferNoHinting)
     return f
 
@@ -139,15 +143,25 @@ class Paint:
             )
             p.setFont(f)
             p.setPen(self.col(colour))
-            p.drawText(QRectF(max(j, 0) * cell, i * row, width, row), Qt.AlignCenter, s)
+            p.drawText(
+                QRectF(max(j, 0) * cell, i * row, width, row),
+                Qt.AlignCenter,
+                numerals(s, c),
+            )
 
         put(0, -1, labels(mo - 1) + "  " + str(year), o["colour"], 0.62)
         for j in range(7):
-            put(1, j, labels(j + 12) if w > 700 else "MTWTFSS"[j], ACC, 0.42)
+            put(1, j, labels(j + 12) if w > 700 else short_day(c, j), ACC, 0.42)
         for i, week in enumerate(calendar.monthcalendar(year, mo)):
             for j, day in enumerate(week):
                 if day:
-                    holiday = c["holidays"].get(dt.date(year, mo, day).isoformat())
+                    iso = dt.date(year, mo, day).isoformat()
+                    holiday = " / ".join(
+                        filter(
+                            None,
+                            [c["holidays"].get(iso), c.get("traditional", {}).get(iso)],
+                        )
+                    )
                     put(
                         i + 2,
                         j,
@@ -322,8 +336,11 @@ class Paint:
             self.ruling(p, o, w, h)
         elif k == "Text":
             p.setPen(colour)
-            p.setFont(font(o))
-            p.drawText(r, flags(o), label(o, n))
+            layout, extent = type_layout(o, n, self.c, self.col)
+            if o.get("arc") and layout.lineCount() == 1 and not o.get("spans"):
+                draw_arc(p, layout, r, o["arc"])
+            else:
+                layout.draw(p, QPointF(0, (r.height() - extent.height()) / 2))
         elif k == "Calendar":
             self.calendar(p, o, w, h)
         elif k == "Image":
@@ -591,9 +608,18 @@ def preflight(d, assets, mode="Both"):
                 if o["font"] not in families:
                     msg = "Missing font " + o["font"]
                 else:
-                    a = QFontMetricsF(font(o)).boundingRect(
-                        rect(o), flags(o), label(o, page.get("folio", i + 1))
+                    layout, a = type_layout(
+                        o, page.get("folio", i + 1), c, Paint(d, assets).col
                     )
+                    if o.get("arc") and (layout.lineCount() != 1 or o.get("spans")):
+                        warnings.add(
+                            f"{i+1} • Arc needs one line without styled ranges"
+                        )
+                    if any(0 in run.glyphIndexes() for run in layout.glyphRuns()):
+                        warnings.add(f"{i+1} • Missing glyph in " + o["text"][:30])
+                    for span in o.get("spans", []):
+                        if span["font"] not in families:
+                            warnings.add("Missing font " + span["font"])
                     if a.height() > o["h"] * S + 1 or a.width() > o["w"] * S + 1:
                         msg = "Text overflow • " + o["text"][:24]
             r = matrix(o, shift(c, page, i + 1)).mapRect(rect(o))
@@ -642,3 +668,86 @@ def preflight(d, assets, mode="Both"):
             if msg:
                 warnings.add(f"{i+1} {page['name']} • {msg}")
     return sorted(warnings)
+
+
+def short_day(c, j):
+    lang = c["langs"][0]
+    if lang == "en":
+        return "MTWTFSS"[j]
+    word = c["labels"][lang][12 + j]
+    iterator = QTextBoundaryFinder(QTextBoundaryFinder.Grapheme, word)
+    end = iterator.toNextBoundary()
+    return word[: max(1, end)]
+
+
+def type_layout(o, n, c, col):
+    value = label(o, n).replace("\n", "\u2028")
+    if o.get("dateLabel") or "{page}" in o["text"]:
+        value = numerals(value, c)
+    bounds = rect(o)
+    f = font(o)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WordWrap)
+    option.setAlignment(
+        {"Left": Qt.AlignLeft, "Right": Qt.AlignRight, "Center": Qt.AlignHCenter}[
+            o["align"]
+        ]
+    )
+    while True:
+        layout = QTextLayout(value, f)
+        layout.setTextOption(option)
+        ranges = []
+        for span in o.get("spans", []):
+            item = QTextLayout.FormatRange()
+            item.start = span["start"]
+            item.length = span["length"]
+            fmt = QTextCharFormat()
+            fmt.setFontFamilies([span["font"]])
+            fmt.setForeground(col(span["colour"]))
+            item.format = fmt
+            ranges.append(item)
+        layout.setFormats(ranges)
+        layout.beginLayout()
+        w = h = 0
+        while True:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(bounds.width())
+            line.setPosition(QPointF(0, h))
+            h += line.height()
+            w = max(w, line.naturalTextWidth())
+        layout.endLayout()
+        if (
+            not o.get("autoFit")
+            or f.pixelSize() <= 14
+            or (w <= bounds.width() and h <= bounds.height())
+        ):
+            return layout, QSizeF(w, h)
+        f.setPixelSize(max(14, int(f.pixelSize() * 0.92)))
+
+
+def draw_arc(p, layout, r, degrees):
+    import math
+
+    line = layout.lineAt(0)
+    width = max(line.naturalTextWidth(), 1)
+    radius = width / math.radians(degrees)
+    middle = line.naturalTextRect().center().x()
+    sag = radius * (1 - math.cos(math.radians(degrees) / 2))
+    for run in layout.glyphRuns():
+        raw = run.rawFont()
+        glyph = QGlyphRun()
+        glyph.setRawFont(raw)
+        glyph.setPositions([QPointF(0, 0)])
+        for index, pos in zip(run.glyphIndexes(), run.positions()):
+            theta = (pos.x() - middle) / radius
+            glyph.setGlyphIndexes([index])
+            p.save()
+            p.translate(
+                r.center().x() + radius * math.sin(theta),
+                r.center().y() + radius * (1 - math.cos(theta)) - sag / 2,
+            )
+            p.rotate(math.degrees(theta))
+            p.drawGlyphRun(QPointF(0, pos.y() - line.height() / 2), glyph)
+            p.restore()

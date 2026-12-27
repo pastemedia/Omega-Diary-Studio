@@ -43,3 +43,38 @@ class Upgrade(unittest.TestCase):
             self.assertFalse(s.page["items"][-1].get("hidden"))
             s.dirty = False
             s.close()
+
+    def test_scripts(self):
+        c = dict(
+            defaults(),
+            year=2028,
+            kind="Daily",
+            langs=list(LANG.values()),
+            digits="Meitei Mayek",
+            adjacent=True,
+        )
+        self.assertEqual(numerals("203", c), "꯲꯰꯳")
+        d = generate(c)
+        pg = d["pages"][4]
+        self.assertEqual(
+            [o["month"] for o in pg["items"] if o["kind"] == "Calendar"], [12, 2]
+        )
+        for key in LANG.values():
+            self.assertTrue(short_day(dict(c, langs=[key]), 0))
+        obj = text("Hello world", 5, 5, 70, 40)
+        obj.update(liga=True, arc=70)
+        pg["items"].append(obj)
+        paint = Paint(d, {})
+        self.assertFalse(paint.raster(pg, 5).isNull())
+        obj["spans"] = [dict(start=0, length=3, font="Noto Sans", colour="#ffaabb")]
+        self.assertFalse(paint.raster(pg, 5).isNull())
+
+    def test_yearly(self):
+        a = generate(dict(defaults(), year=2028, kind="Daily"))
+        b = generate(dict(defaults(), year=2029, kind="Daily"))
+        a["pages"][4]["items"][0]["x"] = 23
+        a["pages"][4]["items"].append(text("Logo", 3, 4, 50, 10))
+        publishing.carry_designs(a, b)
+        self.assertEqual(b["pages"][4]["items"][0]["x"], 23)
+        self.assertEqual(b["pages"][4]["items"][-1]["text"], "Logo")
+        self.assertEqual(b["pages"][4]["dates"], ["2029-01-01"])
