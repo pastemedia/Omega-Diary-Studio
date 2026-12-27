@@ -170,3 +170,13 @@ class Upgrade(unittest.TestCase):
             self.assertTrue(
                 any("Expected" in note for note in verify_export(path, d, "covers"))
             )
+
+    def test_closing_releases_library(self):
+        import tempfile, sqlite3
+
+        with tempfile.TemporaryDirectory() as temp:
+            s = Studio(Path(temp))
+            s.close()
+            self.assertFalse(s.timer.isActive())
+            with self.assertRaises(sqlite3.ProgrammingError):
+                s.db.execute("SELECT * FROM library")

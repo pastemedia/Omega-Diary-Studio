@@ -749,6 +749,8 @@ class Studio(QMainWindow):
         if self.confirm():
             self.recovery.unlink(missing_ok=True)
             self.guard.unlock()
+            self.timer.stop()
+            self.db.close()
             self.scene.blockSignals(True)
             e.accept()
         else:
