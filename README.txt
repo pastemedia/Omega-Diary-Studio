@@ -1,6 +1,6 @@
-OMEGA DESIGN STUDIO 1.1   /   Windows x64
+OMEGA DESIGN STUDIO 1.2   /   Windows x64
 
-Install with Omega-Design-Studio-1.1-x64.exe. No separate Python install is needed.
+Install with Omega-Design-Studio-1.2-x64.exe. No separate Python install is needed.
 Launch Omega Design Studio from Start or the desktop. Files are local. Keep all
 projects outside the installation folder. Exit the app before reinstalling.
 Windows Settings > Apps > Omega Design Studio removes the runtime.
@@ -44,6 +44,55 @@ ZIP into a fresh runtime folder, then pip install --target <runtime> with
 -r requirements.txt --platform win_amd64 --python-version 312 --only-binary=:all:
 Create ../shared/downloads, then compile installer.nsi with NSIS 3.11 using
 makensis -DRUNTIME=<absolute-runtime-path> installer.nsi (Linux host).
+
+VERSION 1.2   /   WORKSPACE AND PRINT CHECKS
+Install over version 1.1 after closing the editor and backing up projects.
+Older daily or weekly projects with recognised date labels open as unsaved
+copies when upgraded. Check legacy calendars and save under a new name.
+
+F6 toggles a spread. Click the other page to switch editing sides. F8 hides
+the panels and F9 restores them. Workspace > Keyboard shortcuts customises
+commands. Drag guides from the top or left scales. Drag them off the page
+to remove them. Edit > Baseline grid sets a nonprinting reference grid.
+Drag the upper-right circle to rotate, holding Shift for 15 degree steps.
+Use Ctrl+Shift+R to scale unlocked selections. Hidden layers do not print.
+
+In Text properties, select Style selected words to apply a font and colour.
+Editing the full story resets range formatting. Arcs support a single line
+without range formatting. OpenType features depend on the selected font.
+Shrink to fit has a minimum size. Check preflight and proof at final size.
+
+Choose up to five languages and a numeral system. Short weekday labels in
+mini calendars follow the primary language. Select adjacent months on the
+Dates tab. Verify readability at final size. Holiday CSV also accepts a
+language-coded header such as date,en,mni-Mtei,mni-Beng,hi,bn. Supply dates
+in YYYY-MM-DD form and use approved translations. The included holiday
+snapshot is partial. Reimport events and traditional dates for each year.
+New yearly edition maps daily layouts by date and other layouts by folio.
+Review added artwork, holidays, changed weekend pairs, manual text, moved
+pages and leap days. Keep the old file. Date checks use page metadata and
+cannot detect arbitrary changes to the text displayed on an existing page.
+
+In Cover, automatic boards use trim plus 3 mm width and 6 mm height. These
+are starting allowances. Disable the option for binder specifications.
+Spine lettering requires at least 4 mm. Use Insert > Spine title to update
+it. Recheck after pagination changes. A narrower spine hides the title.
+Open 3D binding to simulate accessories or export a PNG. Foil, Emboss,
+Deboss and Spot UV previews follow named plates on the cover. Mock-ups
+do not model press behaviour or reproduce physical surface reflectance.
+
+Choose a ruling type, select a preset and press Load. Save preset stores
+custom patterns locally by type. In the editor open Ruling with a pattern
+selected, enable batch changes and choose either side or both. Geometry
+allows independent horizontal and vertical spacing. Four-line and double
+ruling accept optional comma-separated colours, one per line.
+
+Output > Preflight > Save report exports warnings. Output > Verify exported
+PDF compares a separate cover or interior PDF with the project and renders
+sample pages using PDFium. Printer ICC soft proof in CMYK and ink coverage
+uses an RGB screen raster converted through the printer profile. Confirm
+colours, plate names, safe margins and the binding with physical proofs.
+PDF/X certification requires independent validation.
 
 DESIGN SHORTCUTS
 Press Ctrl+D to duplicate a selection with a 3 mm offset. Click the canvas
@@ -92,7 +141,7 @@ pages. Save a separate copy. If the old design already included fly pages or
 front/back matter, review the page order before sending the new PDF to press.
 
 DESIGN TOOLS
-File > Design collection opens 12 editable styles. The Cover tab selects the
+File > Design collection opens 18 editable styles. The Cover tab selects the
 style independently of page layout. Drag local image files onto the canvas.
 Drag a layer to change stacking order, or drag page thumbnails within a
 section. Use Insert > Vector path to click nodes, drag to move, right-click
@@ -136,7 +185,7 @@ File > Run self-test exercises project persistence, calendar generation,
 PDF generation and imposition maps. File > Print calibration PDF produces a
 two-sided A5 proof with a 100 mm square. Print at actual size and compare
 registration, stroke weights and colour. Check the final job on actual stock.
-Development tests: python -m unittest tests pro_tests studio_tests
+Development tests: python -m unittest tests pro_tests studio_tests upgrade_tests
 Set OMEGA_TEST_ICC to a local CMYK press ICC to include the PDF/X tests.
 
 WORKSPACE
@@ -151,7 +200,7 @@ and flow frames. Editing the linked story redistributes words. Reapply after
 resizing. Remaining text goes into the last frame. Check overflow there.
 Duplicate a master through Publishing, then edit it in the Master view.
 
-Choose a product in the gallery for 12 designs across 37 interior types.
+Choose a product in the gallery for 18 designs across 42 interior types.
 These are combinations of theme and layout. Practical books start ruled
 then alternate blank pages. Enter a school name to include student, teacher
 and date fields. Custom rules take millimetre offsets separated with commas.
@@ -162,7 +211,7 @@ date,label columns. One entry per ISO date. Import a separate holiday list
 for state and national notices. Daily/weekly text uses the supplied labels.
 New yearly edition rebuilds main pages in a fresh tab, retaining covers,
 masters and front/back matter. Recheck holidays and import dates for the new
-year. Custom manual edits on regenerated main pages do not transfer.
+year. Matching page layouts and added artwork can transfer. Review each edition.
 
 SVG placement uses Qt's supported SVG subset. PDF placement rasterises
 pages to PNG at 300 dpi and fills existing page slots in the same section.

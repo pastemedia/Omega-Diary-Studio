@@ -760,3 +760,46 @@ def draw_arc(p, layout, r, degrees):
             p.rotate(math.degrees(theta))
             p.drawGlyphRun(QPointF(0, pos.y() - line.height() / 2), glyph)
             p.restore()
+
+
+def verify_export(path, d, part):
+    """Compare a print PDF with its design and render samples in a second engine."""
+    import pypdfium2 as pdfium
+
+    issues = []
+    expected = d[part]
+    with pikepdf.open(path) as pdf:
+        issues.extend(pdf.check_pdf_syntax())
+        if len(pdf.pages) != len(expected):
+            issues.append(f"Expected {len(expected)} pages, found {len(pdf.pages)}")
+        if not pdf.Root.get("/OutputIntents"):
+            issues.append("No output intent • check printer ICC")
+        for i, (page, design) in enumerate(zip(pdf.pages, expected), 1):
+            w, h = size(d["config"], design)
+            for key, extra in [("/TrimBox", 0), ("/BleedBox", d["config"]["bleed"])]:
+                box = page.get(key)
+                if box is None or any(
+                    abs(float(box[j + 2] - box[j]) / PT - extent - 2 * extra) > 0.05
+                    for j, extent in enumerate((w, h))
+                ):
+                    issues.append(f"Page {i} • wrong or missing {key}")
+            for face in page.Resources.get("/Font", {}).values():
+                desc = face.get("/DescendantFonts", [face])[0].get(
+                    "/FontDescriptor", {}
+                )
+                if not any(
+                    key in desc for key in ("/FontFile", "/FontFile2", "/FontFile3")
+                ):
+                    issues.append(f"Page {i} • check embedding {face.get('/BaseFont')}")
+    reader = pdfium.PdfDocument(str(path))
+    try:
+        for n in {0, len(reader) // 2, len(reader) - 1}:
+            page = reader[n]
+            try:
+                bitmap = page.render(scale=min(0.5, 1000 / max(page.get_size())))
+                bitmap.close()
+            finally:
+                page.close()
+    finally:
+        reader.close()
+    return issues

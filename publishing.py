@@ -483,11 +483,11 @@ def regenerate(s):
         s, "Optional holiday / traditional date CSV • cancel to omit", "", "CSV (*.csv)"
     )[0]
     if path:
-        for record in csv.reader(io.StringIO(Path(path).read_text("utf-8-sig"))):
-            if record and record[0].lower() != "date":
-                c["holidays"][dt.date.fromisoformat(record[0]).isoformat()] = (
-                    " / ".join(record[1:])
-                )
+        c["holidays"].update(
+            holiday_labels(
+                csv.reader(io.StringIO(Path(path).read_text("utf-8-sig"))), c["langs"]
+            )
+        )
     d = copy.deepcopy(source)
     d["config"] = c
     body = generate(c)
@@ -507,20 +507,28 @@ def carry_designs(source, body):
     """Reapply layout changes to corresponding dates, retaining fresh date text."""
     old = generate(copy.deepcopy(source["config"]))
 
-    def key(p):
+    def key(p, year):
         if p.get("dividerKey"):
-            return ("divider", p["dividerKey"][-2:])
+            return ("divider", int(p["dividerKey"][:4]) - year, p["dividerKey"][-2:])
         if p.get("dates") and source["config"]["kind"] == "Daily":
-            return ("day", p["dates"][0][5:])
+            return ("day", int(p["dates"][0][:4]) - year, p["dates"][0][5:])
         return ("folio", p["folio"])
 
-    original = {key(p): p for p in old["pages"] if p["section"] == "Main"}
-    current = {key(p): p for p in source["pages"] if p["section"] == "Main"}
+    original = {
+        key(p, source["config"]["year"]): p
+        for p in old["pages"]
+        if p["section"] == "Main"
+    }
+    current = {
+        key(p, source["config"]["year"]): p
+        for p in source["pages"]
+        if p["section"] == "Main"
+    }
     for pg in body["pages"]:
         if pg["section"] != "Main" or pg.get("padding"):
             continue
-        prior = current.get(key(pg))
-        base = original.get(key(pg))
+        prior = current.get(key(pg, body["config"]["year"]))
+        base = original.get(key(pg, body["config"]["year"]))
         if not prior or not base:
             continue
         for k in ("masterName", "customGuides"):
@@ -528,12 +536,13 @@ def carry_designs(source, body):
                 pg[k] = copy.deepcopy(prior[k])
         baseline = {o["templateRole"]: o for o in base["items"] if "templateRole" in o}
         target = {o["templateRole"]: o for o in pg["items"] if "templateRole" in o}
+        legacy = not any("templateRole" in item for item in prior["items"])
         existing = set()
         for i, o in enumerate(prior["items"]):
             role = o.get("templateRole")
             if (
                 not role
-                and "dates" not in prior
+                and legacy
                 and i < len(base["items"])
                 and base["items"][i]["kind"] == o["kind"]
             ):

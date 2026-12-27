@@ -462,15 +462,12 @@ class Setup(QDialog):
                     for year in range(first.year, last.year + 1)
                     for k, v in festivals(year, c["region"]).items()
                 }
-                c["holidays"] = {}
-                for r in csv.reader(io.StringIO(self.holidays.toPlainText())):
-                    if not r or r[0].lower() == "date":
-                        continue
-                    date = dt.date.fromisoformat(r[0].strip()).isoformat()
-                    c["holidays"][date] = " / ".join(
-                        filter(None, [c["holidays"].get(date), r[1].strip()])
-                    )
-                c["holidays"] = {**automatic, **c["holidays"]}
+                c["holidays"] = {
+                    **automatic,
+                    **holiday_labels(
+                        csv.reader(io.StringIO(self.holidays.toPlainText())), c["langs"]
+                    ),
+                }
             self.doc = (
                 generate_content(c)
                 if self.insert

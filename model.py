@@ -863,6 +863,39 @@ def validate_sections(d):
         raise ValueError("Check section order.")
 
 
+def upgrade_diary(d):
+    """Recover generated date and contents metadata only for matching legacy pages."""
+    c = d["config"]
+    if c["kind"] not in KINDS[:4] or any("dates" in p for p in d["pages"]):
+        return False
+    try:
+        template = generate_content(c)
+    except (ValueError, KeyError, OverflowError):
+        return False
+    mapping = {p["name"]: p for p in template["pages"]}
+    changed = False
+    for pg in d["pages"]:
+        if pg.get("section") != "Main":
+            continue
+        original = mapping.get(pg["name"])
+        if not original:
+            continue
+        for key in ("dates", "dividerKey", "spreadSide"):
+            if key in original:
+                pg[key] = original[key]
+                changed = True
+        if pg["name"] == "Contents":
+            for obj in pg["items"]:
+                for item in original["items"]:
+                    if "indexKey" in item and obj.get("text", "").startswith(
+                        item["text"].rsplit("    ", 1)[0] + "    "
+                    ):
+                        obj["indexKey"] = item["indexKey"]
+    if changed:
+        refresh_index(d)
+    return changed
+
+
 def refresh_index(d):
     import re
 
@@ -974,9 +1007,11 @@ def rebind(d, requested=None):
         for o in cover["items"]:
             if o.get("spineTitle"):
                 if g and g[3] - g[2] >= 4:
+                    if o.pop("narrowSpine", False):
+                        o.pop("hidden", None)
                     spine_title(d, o["text"])
-                else:
-                    o["hidden"] = True
+                elif not o.get("hidden"):
+                    o.update(hidden=True, narrowSpine=True)
 
 
 def generate(c, requested=None, units=None):
@@ -1222,6 +1257,29 @@ def decorate(d, theme):
             elif o.get("colour") == INK:
                 o["colour"] = base
     c["theme"] = theme
+
+
+def holiday_labels(rows, langs):
+    """Read an optional language-coded header or the legacy date,name,region format."""
+    names = []
+    result = {}
+    for line, row in enumerate(rows, 1):
+        if not row:
+            continue
+        if row[0].strip().lower() == "date":
+            names = [v.strip() for v in row]
+            continue
+        key = dt.date.fromisoformat(row[0].strip()).isoformat()
+        fields = dict(zip(names, row))
+        labels = [
+            fields[lang].strip() for lang in langs if fields.get(lang, "").strip()
+        ]
+        if not labels:
+            labels = [fields.get("name", row[1] if len(row) > 1 else "").strip()]
+        if not any(labels):
+            raise ValueError(f"Missing holiday label on line {line}")
+        result[key] = " / ".join(filter(None, [result.get(key), *labels]))
+    return result
 
 
 def festivals(year, region):

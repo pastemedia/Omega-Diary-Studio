@@ -629,6 +629,7 @@ class Studio(QMainWindow):
         action(production, "Personalise from CSV…", lambda: batch(self))
         action(export, "Preview", self.preview, "Ctrl+P", True)
         action(export, "Preflight", self.inspect, "", True)
+        action(export, "Verify exported PDF…", self.verify_pdf)
         action(export, "Printer ICC…", self.icc)
         action(export, "Clear ICC", lambda: self.icc(True))
         for k in ["Interior PDF", "Cover PDF", "Proof PDF", "PNG", "JPEG"]:
@@ -837,6 +838,8 @@ class Studio(QMainWindow):
                 path = None
         else:
             validate_sections(d)
+        if upgrade_diary(d):
+            path = None
         self.doc, self.assets, self.path = d, a, path
         self.clip = []
         self.paint = Paint(d, a)
@@ -1754,6 +1757,31 @@ class Studio(QMainWindow):
                 return QMessageBox.warning(self, "Profile", str(e))
         self.commit()
         self.props()
+
+    def verify_pdf(self):
+        path = QFileDialog.getOpenFileName(
+            self, "Verify cover or interior PDF", "", "PDF (*.pdf)"
+        )[0]
+        if not path:
+            return
+        part, ok = QInputDialog.getItem(
+            self, "Compare with project", "Section", ["pages", "covers"], 0, False
+        )
+        if not ok:
+            return
+        try:
+            issues = verify_export(path, self.doc, part)
+        except Exception as e:
+            return QMessageBox.warning(self, "PDF check", str(e))
+        QMessageBox.information(
+            self,
+            "PDF check",
+            (
+                "\n".join(issues[:15])
+                if issues
+                else "Page count, boxes, font resources and sample rendering passed. Independent PDF/X certification is still required."
+            ),
+        )
 
     def inspect(self):
         issues = preflight(self.doc, self.assets)

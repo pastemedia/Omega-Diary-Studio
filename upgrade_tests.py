@@ -146,3 +146,27 @@ class Upgrade(unittest.TestCase):
                                 3,
                                 places=2,
                             )
+
+    def test_translated_holidays(self):
+        self.assertEqual(
+            holiday_labels(
+                [["date", "hi", "en"], ["2028-01-01", "नव वर्ष", "New Year"]],
+                ["en", "hi"],
+            )["2028-01-01"],
+            "New Year / नव वर्ष",
+        )
+
+    def test_verify(self):
+        import tempfile
+
+        d = generate(dict(defaults(), kind="Grid", count=16))
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "test.pdf"
+            Paint(d, {}, True).pdf(path, d["pages"])
+            self.assertEqual(
+                verify_export(path, d, "pages"),
+                ["No output intent • check printer ICC"],
+            )
+            self.assertTrue(
+                any("Expected" in note for note in verify_export(path, d, "covers"))
+            )
