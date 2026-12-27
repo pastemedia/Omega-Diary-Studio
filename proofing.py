@@ -147,9 +147,13 @@ def trial_documents(d, folder):
     """Generate a trim-size case template and numbered dummy using project geometry."""
     c = d["config"]
     black = "cmyk 0 0 0 100"
-    trial = copy.deepcopy(d)
+    trial = dict(
+        d,
+        master=dict(d["master"], items=[]),
+        covers=[p.copy() for p in d["covers"]],
+        pages=[p.copy() for p in d["pages"]],
+    )
     trial.pop("masters", None)
-    trial["master"]["items"] = []
     for pg in trial["covers"]:
         w, h, g = pg["w"], pg["h"], pg["guides"]
         items = [box("Border", 0.1, 0.1, w - 0.2, h - 0.2, weight=0.15, colour=black)]
@@ -457,6 +461,7 @@ def check_pack(root):
     if reviews.is_symlink():
         raise ValueError("Invalid review directory")
     if reviews.exists():
+        manifest_digest = digest(root / "manifest.json")
         for sub in reviews.iterdir():
             if (
                 sub.is_symlink()
@@ -466,7 +471,7 @@ def check_pack(root):
                 errors.append("Invalid review record • " + sub.name)
                 continue
             record = json.loads((sub / "record.json").read_text("utf8"))
-            if record.get("manifestSHA256") != digest(root / "manifest.json"):
+            if record.get("manifestSHA256") != manifest_digest:
                 errors.append("Review manifest changed • " + sub.name)
             name = record["report"]
             report = sub / name

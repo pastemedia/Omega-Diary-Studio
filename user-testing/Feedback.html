@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}body{max-width:870px;margin:auto;padding:24px;color:#193a42;background:#f1f5f4;font:16px/1.5 system-ui}section,header,footer{background:white;padding:22px;margin:14px 0;border-radius:12px;border:1px solid #d4e2df}h1,h2{line-height:1.25;margin:6px 0 14px}h2{font-size:19px}b{color:#166856}label{display:block;font-size:14px;font-weight:600}input,textarea,select,button{font:inherit;width:100%;padding:9px;margin:4px 0 12px;border:1px solid #a4b9b5;border-radius:6px;background:white;color:inherit}button{color:white;background:#116356;cursor:pointer;font-weight:bold}textarea{min-height:74px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}small{color:#50666b}progress{width:100%;accent-color:#116356}@media print{button,progress{display:none}section,header,footer{break-inside:avoid}body{padding:0}textarea{height:120px}}
 </style>
-<header><b>OMEGA DESIGN STUDIO / 1.3.1</b><h1>Windows user test</h1>
+<header><b>OMEGA DESIGN STUDIO / 1.3.2</b><h1>Windows user test</h1>
 <p>Use a fresh folder and sample artwork. No real customer files. This offline form sends nothing. Download your responses before closing or refreshing.</p>
 <p>Work as you normally would. If you need help, record where you got stuck. Rate each task from 1 (very difficult) to 7 (very easy).</p>
 <div class="grid"><label>Participant code<input id="code" placeholder="P01"></label><label>Role<input id="role" placeholder="Designer"></label><label>Windows and display scale<input id="os" placeholder="Windows 11, 125%"></label></div>
@@ -28,5 +28,5 @@ tasks.forEach((task,i)=>{document.querySelector('main').insertAdjacentHTML('befo
 function data(){return tasks.map((task,i)=>({task,...Object.fromEntries(['result','time','ease','notes'].map(k=>[k,el(k+i).value]))}))}
 function update(){const rows=data(),n=rows.filter(x=>x.result).length;el('meter').value=n;el('summary').textContent=n+' of 10 recorded • '+rows.filter(x=>x.result==='Unaided').length+' unaided • '+rows.filter(x=>x.result==='Blocked').length+' blocked'}
 document.addEventListener('change',update);update();
-el('save').onclick=()=>{const record={version:'1.3.1',...Object.fromEntries(['code','role','os','stopper','change'].map(k=>[k,el(k).value])),tasks:data()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));a.download='Omega-test-'+(record.code.replace(/[^a-z0-9_-]/gi,'')||'anonymous')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+el('save').onclick=()=>{const record={version:'1.3.2',...Object.fromEntries(['code','role','os','stopper','change'].map(k=>[k,el(k).value])),tasks:data()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));a.download='Omega-test-'+(record.code.replace(/[^a-z0-9_-]/gi,'')||'anonymous')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
 </script></html>

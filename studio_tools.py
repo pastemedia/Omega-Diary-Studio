@@ -445,7 +445,7 @@ class Book(QWidget):
             pg = s.doc["pages"][i]
             if i not in self.page_cache:
                 if len(self.page_cache) >= 4:
-                    self.page_cache.clear()
+                    self.page_cache.pop(next(iter(self.page_cache)))
                 self.page_cache[i] = s.paint.raster(
                     pg, i + 1, 54000 / max(c["w"], c["h"])
                 )

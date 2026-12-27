@@ -1,3 +1,5 @@
+from contextlib import closing
+
 """Interactive page and object tools."""
 
 from setup_dialog import *
@@ -69,34 +71,34 @@ def import_art(s):
         return
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(path)
-    n = len(pdf)
-    seq = s.seq[s.n - 1 :]
-    limit = next(
-        (i for i, p in enumerate(seq) if p.get("section") != s.page.get("section")),
-        len(seq),
-    )
-    count, ok = QInputDialog.getInt(
-        s,
-        "PDF placement",
-        f"First pages of PDF to place at 300 dpi, starting here ({n} in file, {limit} slots)",
-        min(n, limit),
-        1,
-        min(n, limit),
-    )
-    if not ok:
-        return
-    staged = []
-    for i in range(count):
-        src = pdf[i]
-        a, b = src.get_size()
-        factor = min(w / a, h / b)
-        with io.BytesIO() as stream:
-            bitmap = src.render(scale=300 / 25.4 * factor)
-            bitmap.to_pil().save(stream, format="PNG")
-            staged.append((stream.getvalue(), a * factor, b * factor))
-        src.close()
-    pdf.close()
+    with closing(pdfium.PdfDocument(path)) as pdf:
+        n = len(pdf)
+        seq = s.seq[s.n - 1 :]
+        limit = next(
+            (i for i, p in enumerate(seq) if p.get("section") != s.page.get("section")),
+            len(seq),
+        )
+        count, ok = QInputDialog.getInt(
+            s,
+            "PDF placement",
+            f"First pages of PDF to place at 300 dpi, starting here ({n} in file, {limit} slots)",
+            min(n, limit),
+            1,
+            min(n, limit),
+        )
+        if not ok:
+            return
+        staged = []
+        for i in range(count):
+            with closing(pdf[i]) as src:
+                a, b = src.get_size()
+                factor = min(w / a, h / b)
+                scale = 300 / 25.4 * factor
+                if a * b * scale**2 > 120_000_000:
+                    raise ValueError("PDF placement too large. Reduce page size.")
+                with io.BytesIO() as stream, closing(src.render(scale=scale)) as bitmap:
+                    bitmap.to_pil().save(stream, format="PNG")
+                    staged.append((stream.getvalue(), a * factor, b * factor))
     for target, (data, u, v) in zip(seq, staged):
         key = uuid.uuid4().hex
         s.assets[key] = data
@@ -488,13 +490,13 @@ def regenerate(s):
                 csv.reader(io.StringIO(Path(path).read_text("utf-8-sig"))), c["langs"]
             )
         )
-    d = copy.deepcopy(source)
+    d = copy.deepcopy({k: v for k, v in source.items() if k not in ("config", "pages")})
     d["config"] = c
     body = generate(c)
     carry_designs(source, body)
-    d["pages"] = [p for p in d["pages"] if p["section"] != "Main"] + [
-        p for p in body["pages"] if p["section"] == "Main"
-    ]
+    d["pages"] = [
+        copy.deepcopy(p) for p in source["pages"] if p["section"] != "Main"
+    ] + [p for p in body["pages"] if p["section"] == "Main"]
     for p in d["covers"]:
         for o in p["items"]:
             if o.get("text") == str(old):

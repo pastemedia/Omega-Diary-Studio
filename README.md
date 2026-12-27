@@ -14,7 +14,9 @@ py -3.12 -m venv .venv
 
 Choose **Browse all designs** for 18 cover themes and 42 interior layouts. Create a project, switch between Interior, Master and Cover, then save an editable .omega file. Read the [user guide](README.txt) for setup, language data, shortcuts, colour management and export options.
 
-## Version 1.3.1 release candidate
+## Version 1.3.2 release candidate
+
+The [performance audit](audit/REPORT.md) covers navigation, undo history, artwork memory, personalised covers, export integrity and remaining limits. The project format is unchanged.
 
 Reopening a project selects its active tab. Saves check for external edits and missing files. Choose **Save As** with a new name to keep both versions. Date errors replace the page count and disable project creation until corrected.
 
@@ -49,7 +51,7 @@ Set OMEGA_TEST_ICC to a printer-supplied CMYK profile to include the PDF/X excha
 Run the following on the publisher's workstation. Compare the artifact with the digest shown in the successful Actions job summary. Replace the placeholders with the trusted signing certificate thumbprint and the independent build digest.
 
 ```powershell
-.\sign-windows.ps1 -Installer .\Omega-Design-Studio-1.3.1-x64.exe -Thumbprint '<thumbprint>' -ExpectedSHA256 '<build digest>'
+.\sign-windows.ps1 -Installer .\Omega-Design-Studio-1.3.2-x64.exe -Thumbprint '<thumbprint>' -ExpectedSHA256 '<build digest>'
 ```
 
 The script checks the incoming file, signs a new copy with a local Windows certificate, requests a timestamp and verifies the signed copy. The private key stays in the certificate store. Unsigned builds remain clearly labelled.

@@ -120,7 +120,7 @@ def impose(d, assets, out, maximum, sw, sh, edge):
                     sheet.obj["/OmegaSignature"] = (
                         f"{section} {offset+1}-{offset+count} {'back' if side else 'front'}"
                     )
-            pdf.save(out)
+            save_pdf(pdf, out)
 
 
 def merge_scope(d, mode):
@@ -158,13 +158,31 @@ def merge_rows(d, source, mode="Both"):
         if None in r or any(not (r[k] or "").strip() for k in required):
             raise ValueError(f"Missing field or extra data in CSV row {i}.")
     for i, r in enumerate(rows, 1):
-        doc = copy.deepcopy(d)
-        for p in merge_scope(doc, mode):
-            for o in p["items"]:
-                if "text" in o:
-                    o["text"] = pattern.sub(lambda m: r[m[1]], o["text"])
-                    if pattern.search(o["text"]):
-                        raise ValueError("Nested placeholders are unsupported.")
+        # Render-only views share unchanged objects. Clone each edited
+        # container so no record can change the template or another row.
+        def fill(page, row=r):
+            items = page["items"]
+            changed = None
+            for j, obj in enumerate(items):
+                value = obj.get("text", "")
+                if "{{" not in value:
+                    continue
+                result = pattern.sub(lambda m: row[m[1]], value)
+                if pattern.search(result):
+                    raise ValueError("Nested placeholders are unsupported.")
+                if changed is None:
+                    changed = items.copy()
+                changed[j] = dict(obj, text=result)
+            return page if changed is None else dict(page, items=changed)
+
+        doc = d.copy()
+        if mode != "pages":
+            doc["covers"] = [fill(page) for page in d["covers"]]
+        if mode != "covers":
+            doc["pages"] = [fill(page) for page in d["pages"]]
+            doc["master"] = fill(d["master"])
+            if "masters" in d:
+                doc["masters"] = {k: fill(page) for k, page in d["masters"].items()}
         yield i, doc
 
 
@@ -177,23 +195,33 @@ def export_merge(d, assets, source, folder, mode, progress):
         ):
             raise ValueError("The selected output contains no personalisation field.")
     with tempfile.TemporaryDirectory(dir=folder) as temp:
+        stage = Path(temp) / "output"
+        stage.mkdir()
         for i, doc in merge_rows(d, source, mode):
             if not progress(i):
                 return 0
             warnings = [
                 x
                 for x in preflight(doc, assets, mode)
-                if "overflow" in x or "Missing font" in x or "Text clipped" in x
+                if any(
+                    issue in x
+                    for issue in (
+                        "overflow",
+                        "Missing font",
+                        "Text clipped",
+                        "Missing glyph",
+                        "Missing image",
+                        "Invalid dimensions",
+                    )
+                )
             ]
             if warnings:
                 raise ValueError(f"Record {i}: " + warnings[0])
             for key in (["covers", "pages"] if mode == "Both" else [mode]):
-                path = Path(temp) / f"{i:05d}-{key}.pdf"
+                path = stage / f"{i:05d}-{key}.pdf"
                 Paint(doc, assets, True).pdf(path, doc[key])
         dest = folder / ("Omega-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
-        dest.mkdir()
-        for path in Path(temp).iterdir():
-            path.rename(dest / path.name)
+        stage.rename(dest)
     return dest
 
 
@@ -288,7 +316,8 @@ def exchange(d, assets, path, part, standard):
                 raise ValueError("PDF structural check failed.")
         import shutil
 
-        shutil.copyfile(dest, path)
+        with staged_output(path) as target:
+            shutil.copyfile(dest, target)
 
 
 class PressDialog(QDialog):

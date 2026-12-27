@@ -2,7 +2,7 @@ Unicode True
 !include "x64.nsh"
 !include "MUI2.nsh"
 Name "Omega Design Studio"
-OutFile "../shared/downloads/Omega-Design-Studio-1.3.1-x64.exe"
+OutFile "../shared/downloads/Omega-Design-Studio-1.3.2-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\OmegaDesignStudio"
 RequestExecutionLevel user
 SetCompressor zlib

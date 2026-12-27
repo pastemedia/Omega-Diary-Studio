@@ -2,7 +2,8 @@ from PySide6.QtCore import *
 from PySide6.QtGui import *
 from model import *
 import pikepdf
-from functools import lru_cache
+from collections import OrderedDict
+from contextlib import contextmanager
 
 PT = 72 / 25.4
 S = 10
@@ -81,13 +82,46 @@ def label(o, n):
     return t.upper() if o.get("caps") else t
 
 
-@lru_cache(32)
+# The editor renders on the GUI thread. Limit encoded and decoded artwork
+# together so a handful of print-resolution photos cannot fill the cache.
+_IMAGE_LIMIT = 128 * 1024 * 1024
+_images = OrderedDict()
+
+
 def picture(data):
-    return QImage.fromData(data)
+    if data in _images:
+        _images.move_to_end(data)
+        return _images[data]
+    image = QImage.fromData(data)
+    cost = len(data) + image.sizeInBytes()
+    if not image.isNull() and cost <= _IMAGE_LIMIT:
+        used = sum(len(k) + v.sizeInBytes() for k, v in _images.items())
+        while len(_images) >= 32 or used + cost > _IMAGE_LIMIT:
+            key, old = _images.popitem(last=False)
+            used -= len(key) + old.sizeInBytes()
+        _images[data] = image
+    return image
+
+
+@contextmanager
+def staged_output(path):
+    """Publish only complete exports, including when replacing an existing PDF."""
+    path = Path(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as td:
+        output = Path(td) / ("output" + path.suffix)
+        yield output
+        os.replace(output, path)
+
+
+def save_pdf(pdf, path):
+    with staged_output(path) as output:
+        pdf.save(output)
 
 
 def cropped(img, o):
     x, y, u, v = o["crop"]
+    if (x, y, u, v) == (0, 0, 100, 100):
+        return QImage(img)
     return img.copy(
         round(img.width() * x / 100),
         round(img.height() * y / 100),
@@ -424,9 +458,10 @@ class Paint:
             | QPainter.SmoothPixmapTransform
         )
         n = page.get("folio", n)
+        dx = shift(self.c, page, n)
         for o in objects(self.d, page):
             p.save()
-            p.setTransform(matrix(o, shift(self.c, page, n)), True)
+            p.setTransform(matrix(o, dx), True)
             self.item(p, o, n)
             p.restore()
 
@@ -447,11 +482,18 @@ class Paint:
         return im
 
     def pdf(self, path, pages, press=True):
+        if not pages:
+            raise ValueError("Choose at least one page for PDF export.")
+        # Keep the intermediate PDF on disk instead of holding several
+        # full in-memory copies of image-heavy documents.
+        with tempfile.TemporaryDirectory() as td:
+            raw = Path(td) / "render.pdf"
+            self._write_pages(raw, pages, press)
+            self._finish_pdf(raw, path, pages, press)
+
+    def _write_pages(self, raw, pages, press):
         c = self.c
-        buf = QByteArray()
-        device = QBuffer(buf)
-        device.open(QIODevice.WriteOnly)
-        writer = QPdfWriter(device)
+        writer = QPdfWriter(str(raw))
         writer.setResolution(2540)
         writer.setTitle(c["title"])
         if press:
@@ -511,11 +553,16 @@ class Paint:
         finally:
             if p.isActive():
                 p.end()
-        device.close()
+
+    def _finish_pdf(self, raw, path, pages, press):
         import io
 
-        with pikepdf.open(io.BytesIO(bytes(buf))) as pdf:
-            for sheet, page in zip(pdf.pages, pages):
+        c = self.c
+        b = c["bleed"] if press else 0
+        pad = b + 6 if press else 0
+        transform = None
+        with pikepdf.open(raw) as pdf:
+            for sheet, page in zip(pdf.pages, pages, strict=True):
                 if press:
                     for image in sheet.get_images().values():
                         if image.get("/ColorSpace") == pikepdf.Name.DeviceRGB:
@@ -523,14 +570,16 @@ class Paint:
 
                             rgb = pikepdf.PdfImage(image).as_pil_image().convert("RGB")
                             if self.profile:
-                                converted = ImageCms.profileToProfile(
-                                    rgb,
-                                    ImageCms.createProfile("sRGB"),
-                                    ImageCms.ImageCmsProfile(
-                                        io.BytesIO(self.assets["press.icc"])
-                                    ),
-                                    outputMode="CMYK",
-                                )
+                                if transform is None:
+                                    transform = ImageCms.buildTransformFromOpenProfiles(
+                                        ImageCms.createProfile("sRGB"),
+                                        ImageCms.ImageCmsProfile(
+                                            io.BytesIO(self.assets["press.icc"])
+                                        ),
+                                        "RGB",
+                                        "CMYK",
+                                    )
+                                converted = ImageCms.applyTransform(rgb, transform)
                             else:
                                 converted = rgb.convert("CMYK")
                             image.write(converted.tobytes())
@@ -560,7 +609,7 @@ class Paint:
                         DestOutputProfile=stream,
                     )
                 ]
-            pdf.save(str(path))
+            save_pdf(pdf, path)
 
 
 def preflight(d, assets, mode="Both"):
@@ -592,8 +641,12 @@ def preflight(d, assets, mode="Both"):
     if binding in ("Spiral", "Wire-O") and c["margin"] + c["gutter"] < 9:
         warnings.add("Allow 9 mm or more at the punched edge")
     families = set(QFontDatabase.families())
+    text_colour = Paint(d, assets).col
     for i, page in enumerate(d["pages"] + d["covers"] if mode == "Both" else d[mode]):
         w, h = size(c, page)
+        dx = shift(c, page, page.get("folio", i + 1))
+        trim = QRectF(0, 0, w * S, h * S)
+        b = c["bleed"] * S
         for o in objects(d, page):
             msg = ""
             if "plate" in o:
@@ -605,7 +658,8 @@ def preflight(d, assets, mode="Both"):
                     "Check SVG colour spaces and fonts externally before press."
                 )
             if min(o["w"], o["h"]) <= 0:
-                msg = "Invalid dimensions"
+                warnings.add(f"{i+1} {page['name']} • Invalid dimensions")
+                continue
             if o["kind"] == "Image":
                 im = picture(assets.get(o["key"], b""))
                 if im.isNull():
@@ -623,9 +677,7 @@ def preflight(d, assets, mode="Both"):
                 if o["font"] not in families:
                     msg = "Missing font " + o["font"]
                 else:
-                    layout, a = type_layout(
-                        o, page.get("folio", i + 1), c, Paint(d, assets).col
-                    )
+                    layout, a = type_layout(o, page.get("folio", i + 1), c, text_colour)
                     if o.get("arc") and (layout.lineCount() != 1 or o.get("spans")):
                         warnings.add(
                             f"{i+1} • Arc needs one line without styled ranges"
@@ -637,8 +689,7 @@ def preflight(d, assets, mode="Both"):
                             warnings.add("Missing font " + span["font"])
                     if a.height() > o["h"] * S + 1 or a.width() > o["w"] * S + 1:
                         msg = "Text overflow • " + o["text"][:24]
-            r = matrix(o, shift(c, page, i + 1)).mapRect(rect(o))
-            b = c["bleed"] * S
+            r = matrix(o, dx).mapRect(rect(o))
             if any(
                 -b + 0.01 < v <= 0.01
                 for v in [r.left(), r.top(), w * S - r.right(), h * S - r.bottom()]
@@ -646,7 +697,6 @@ def preflight(d, assets, mode="Both"):
                 warnings.add(
                     page["name"] + " • Artwork touches trim without full bleed"
                 )
-            trim = QRectF(0, 0, w * S, h * S)
             if o["kind"] in ("Text", "Calendar", "Code", "Cells") and not trim.contains(
                 r
             ):

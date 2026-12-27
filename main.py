@@ -1,3 +1,4 @@
+import zlib
 from model import snapshot, fingerprint
 import proofing
 from design_tools import Colours, visual_crop
@@ -179,6 +180,11 @@ class MoveList(QListWidget):
         self.layers = layers
         self.setDragDropMode(QAbstractItemView.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.layers and self.count() and not self.signalsBlocked():
+            self.studio.thumbs()
 
     def dropEvent(self, event):
         a = self.studio
@@ -403,6 +409,7 @@ class Studio(QMainWindow):
         self.doc = None
         self.autoFit = True
         self.dirty = False
+        self.pending_backup = False
         self.clip = []
         self.assets = {}
         self.stack = QStackedWidget()
@@ -475,7 +482,7 @@ class Studio(QMainWindow):
         left.setMinimumWidth(205)
         l.addWidget(title("DOCUMENT"))
         self.mode = combo(["Interior", "Cover", "Master"])
-        self.mode.currentIndexChanged.connect(self.pages)
+        self.mode.currentIndexChanged.connect(lambda: self.pages(0, remember=True))
         l.addWidget(self.mode)
         self.sectionButton = button("Sections…", self.sections)
         l.addWidget(self.sectionButton)
@@ -694,7 +701,7 @@ class Studio(QMainWindow):
         self.menus = [edit, add, export, production, publish]
         self.toggle(False)
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.backup)
+        self.timer.timeout.connect(self.autosave)
         self.timer.start(30000)
 
     def toggle(self, on):
@@ -729,10 +736,15 @@ class Studio(QMainWindow):
             finally:
                 guard.unlock()
 
+    def autosave(self):
+        if self.dirty and (self.pending_backup or not self.recovery.exists()):
+            self.backup()
+
     def backup(self):
         if self.dirty:
             try:
                 save(self.recovery, self.doc, self.assets)
+                self.pending_backup = False
             except Exception as e:
                 self.statusBar().showMessage("Recovery failed • " + str(e))
 
@@ -779,7 +791,12 @@ class Studio(QMainWindow):
     def dashboard(self):
         if self.confirm():
             self.dirty = False
-            self.doc = None
+            self.doc = self.path = self.paint = self.page = self.saved_state = None
+            self.assets = {}
+            self.seq, self.arts, self.history, self.clip = [], [], [], []
+            with QSignalBlocker(self.scene), QSignalBlocker(self.list):
+                self.scene.clear()
+                self.list.clear()
             self.recovery.unlink(missing_ok=True)
             self.toggle(False)
             self.library()
@@ -931,6 +948,9 @@ class Studio(QMainWindow):
             if not template:
                 self.path = path
                 self.revision = revision
+                self.saved_state = self.history[self.index][0], self.assets.get(
+                    "press.icc"
+                )
                 self.dirty = False
                 self.recovery.unlink(missing_ok=True)
                 self.caption()
@@ -961,6 +981,7 @@ class Studio(QMainWindow):
         self.doc, self.assets, self.path = d, a, path
         self.clip = []
         self.paint = Paint(d, a)
+        self.saved_state = None
         self.history = []
         self.index = -1
         self.mode.blockSignals(True)
@@ -969,6 +990,8 @@ class Studio(QMainWindow):
         self.toggle(True)
         self.pages(main_start(d))
         self.commit()
+        if path:
+            self.saved_state = self.history[self.index][0], self.assets.get("press.icc")
         self.dirty = not path
         self.caption()
         self.fit()
@@ -992,7 +1015,9 @@ class Studio(QMainWindow):
             self.list.currentItem().setText(
                 f"{self.n}   {self.page['section']}  {self.page['folio']}\nNotes"
             )
-        data = json.dumps(self.doc, ensure_ascii=False)
+        # Snapshot only at edit boundaries. Compress repetitive diary pages and
+        # keep the undo budget in bytes, independent of the scripts used.
+        data = zlib.compress(json.dumps(self.doc, ensure_ascii=False).encode(), 1)
         if (
             self.history
             and data == self.history[self.index][0]
@@ -1008,9 +1033,13 @@ class Studio(QMainWindow):
                 self.assets.get("press.icc"),
             )
         )
-        self.history = self.history[-max(2, min(40, 50000000 // len(data))) :]
+        self.history = self.history[-40:]
+        total = sum(len(entry[0]) for entry in self.history)
+        while total > 50_000_000 and len(self.history) > 2:
+            total -= len(self.history.pop(0)[0])
         self.index = len(self.history) - 1
         self.dirty = True
+        self.pending_backup = True
         self.caption()
         if self.list.currentItem():
             self.list.currentItem().setIcon(QIcon())
@@ -1025,16 +1054,22 @@ class Studio(QMainWindow):
             self.assets.pop("press.icc", None)
         else:
             self.assets["press.icc"] = profile
-        self.doc = json.loads(data)
+        self.doc = json.loads(zlib.decompress(data))
         self.paint = Paint(self.doc, self.assets)
         self.mode.blockSignals(True)
         self.mode.setCurrentIndex(mode)
         self.mode.blockSignals(False)
         self.pages(i)
-        self.dirty = True
+        self.dirty = (data, profile) != self.saved_state
+        self.pending_backup = self.dirty
+        if not self.dirty:
+            try:
+                self.recovery.unlink(missing_ok=True)
+            except OSError as error:
+                self.statusBar().showMessage("Recovery cleanup failed • " + str(error))
         self.caption()
 
-    def pages(self, i=0):
+    def pages(self, i=0, *, remember=False):
         for controls in self.pagebuttons:
             controls.setVisible(self.mode.currentIndex() == 0)
         self.seq = [
@@ -1061,16 +1096,19 @@ class Studio(QMainWindow):
                 )
             item = QListWidgetItem(f"{j+1}   {label}", self.list)
             item.setSizeHint(QSize(158, 72))
+        self.list.setCurrentRow(min(i, len(self.seq) - 1))
         self.list.blockSignals(False)
         self.list.verticalScrollBar().blockSignals(False)
-        self.list.setCurrentRow(min(i, len(self.seq) - 1))
-        self.thumbs()
+        # Structural changes rebuild the list before commit. Do not move
+        # the old undo entry to a page that exists only in the next state.
+        self.goto(self.list.currentRow(), remember=remember)
 
     def thumbs(self):
         if not self.doc or not self.list.count():
             return
         start = max(0, self.list.indexAt(QPoint(4, 4)).row())
-        for i in range(start, min(len(self.seq), start + 24)):
+        visible = max(1, self.list.viewport().height() // 72 + 3)
+        for i in range(start, min(len(self.seq), start + visible)):
             item = self.list.item(i)
             if item and item.icon().isNull():
                 page = self.seq[i]
@@ -1079,7 +1117,7 @@ class Studio(QMainWindow):
                 )
                 item.setIcon(QIcon(QPixmap.fromImage(im)))
 
-    def goto(self, i):
+    def goto(self, i, *, remember=True):
         if i < 0:
             return
         self.n = i + 1
@@ -1090,9 +1128,7 @@ class Studio(QMainWindow):
         for controls in self.pagebuttons:
             controls.setEnabled(not fixed)
         self.sectionButton.setText(f"Sections…   {len(self.doc['pages'])} pp")
-        if self.index >= 0 and self.history[self.index][0] == json.dumps(
-            self.doc, ensure_ascii=False
-        ):
+        if remember and self.index >= 0:
             self.history[self.index] = (
                 self.history[self.index][0],
                 self.mode.currentIndex(),
@@ -1630,7 +1666,8 @@ class Studio(QMainWindow):
                 spine_title(self.doc, caption)
             except ValueError as e:
                 return QMessageBox.warning(self, "Spine", str(e))
-            self.mode.setCurrentIndex(1)
+            with QSignalBlocker(self.mode):
+                self.mode.setCurrentIndex(1)
             self.pages(0)
             self.commit()
 
@@ -1947,8 +1984,10 @@ class Studio(QMainWindow):
                 if not press:
                     pages = self.doc["covers"] + pages
                 Paint(self.doc, self.assets, press).pdf(path, pages, press)
-            elif not self.paint.raster(self.page, self.n, 300).save(path):
-                raise IOError("Could not save image")
+            else:
+                with staged_output(path) as output:
+                    if not self.paint.raster(self.page, self.n, 300).save(str(output)):
+                        raise IOError("Could not save image")
             self.statusBar().showMessage("Exported " + path)
         except Exception as e:
             QMessageBox.warning(self, "Export failed", str(e))

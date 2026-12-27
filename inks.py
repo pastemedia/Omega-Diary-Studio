@@ -60,8 +60,7 @@ def named_plates(d, assets, pages, path):
                 plates.setdefault(name, (spec["overprint"], obj["colour"]))
     if not plates:
         raise ValueError("Assign ink to at least one object in this section.")
-    base = copy.deepcopy(d)
-    base["master"]["items"] = []
+    base = dict(d, master=dict(d["master"], items=[]))
     base.pop("masters", None)
     process = []
     planes = {name: [] for name in plates}
@@ -144,7 +143,7 @@ def named_plates(d, assets, pages, path):
                         target.Resources.XObject[key] = pdf.copy_foreign(form)
                         target.contents_add(f"\nQ q {key} Do Q\n".encode())
                         target.contents_add(b"q\n", prepend=True)
-            pdf.save(str(path))
+            save_pdf(pdf, path)
 
 
 def export(s):

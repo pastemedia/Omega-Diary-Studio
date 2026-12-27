@@ -210,7 +210,7 @@ def output(d, assets, path, v):
                     )
                     buf.append(f"0 0 0 1 k BT /Fid 7 Tf 22 4 Td ({label}) Tj ET")
                     sheet.contents_add(("\n".join(buf) + "\n").encode())
-            pdf.save(path)
+            save_pdf(pdf, path)
 
 
 def caliper_dialog(s):

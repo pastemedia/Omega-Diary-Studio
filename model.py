@@ -1,3 +1,4 @@
+from collections import Counter
 import hashlib, io
 import calendar, datetime as dt, json, zipfile, os, tempfile
 from pathlib import Path
@@ -810,7 +811,15 @@ def save(path, doc, assets, *, expected=...):
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("project.json", json.dumps(doc, ensure_ascii=False))
             for key, data in assets.items():
-                z.writestr("assets/" + key, data)
+                # Avoid deflating already compressed artwork on every autosave.
+                stored = data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+                z.writestr(
+                    "assets/" + key,
+                    data,
+                    compress_type=(
+                        zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                    ),
+                )
         if expected is not ...:
             revision = fingerprint(tmp)
             if fingerprint(path) != expected:
@@ -850,7 +859,8 @@ def content_count(kind, year, count):
 
 
 def section_counts(d):
-    return {s: sum(p.get("section", "Main") == s for p in d["pages"]) for s in SECTIONS}
+    counts = Counter(p.get("section", "Main") for p in d["pages"])
+    return {s: counts[s] for s in SECTIONS}
 
 
 def section_summary(d):
@@ -940,7 +950,6 @@ def calendar_checks(d):
     if not any("dates" in p for p in pages):
         yield "Legacy diary • verify dates and contents manually"
         return
-    from collections import Counter
 
     first, last = interval(c)
     expected = {
@@ -960,13 +969,13 @@ def calendar_checks(d):
             )
     if seq != sorted(seq):
         yield "Diary pages out of chronological order"
-    dividers = [p["dividerKey"] for p in pages if p.get("dividerKey")]
+    dividers = Counter(p["dividerKey"] for p in pages if p.get("dividerKey"))
     for p in pages:
         side = p.get("spreadSide")
         if side and (side == "left") != (p["folio"] % 2 == 0):
             yield f"Week spread misplaced • {p['folio']}"
         for o in p["items"]:
-            if "indexKey" in o and dividers.count(o["indexKey"]) != 1:
+            if "indexKey" in o and dividers[o["indexKey"]] != 1:
                 yield "Missing or duplicate divider • " + o["indexKey"]
 
 

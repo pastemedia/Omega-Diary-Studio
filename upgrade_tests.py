@@ -437,3 +437,139 @@ class ProjectSafety(unittest.TestCase):
         self.assertFalse(dlg.submit.isEnabled())
         dlg.fields["kind"].setCurrentIndex(KINDS.index("Grid"))
         self.assertTrue(dlg.submit.isEnabled())
+
+    def test_navigation_history(self):
+        s = self.s
+        s.commit()
+        with patch(
+            "main.json.dumps",
+            side_effect=AssertionError("navigation serialized the document"),
+        ):
+            s.list.setCurrentRow(9)
+            s.mode.setCurrentIndex(1)
+            self.assertEqual(s.list.currentRow(), 0)
+            s.mode.setCurrentIndex(0)
+            s.list.setCurrentRow(10)
+        s.doc["config"]["title"] = "next"
+        s.commit()
+        s.undo(-1)
+        self.assertEqual(s.list.currentRow(), 10)
+        self.assertEqual(s.doc["config"]["title"], "local")
+        s.undo(1)
+        self.assertEqual(s.doc["config"]["title"], "next")
+
+    def test_idle_autosave_and_undo(self):
+        s = self.s
+        s.commit()
+        with patch("main.save", wraps=save) as write:
+            s.autosave()
+            s.autosave()
+            write.assert_called_once()
+            s.recovery.unlink()
+            s.autosave()
+            self.assertEqual(write.call_count, 2)
+        s.undo(-1)
+        self.assertFalse(s.dirty)
+        self.assertFalse(s.recovery.exists())
+        s.undo(1)
+        self.assertTrue(s.dirty)
+        s.autosave()
+        self.assertEqual(load(s.recovery)[0], s.doc)
+        s.dirty = False
+        s.dashboard()
+        self.assertFalse(s.history)
+        self.assertFalse(s.assets)
+        s.read(self.path)
+        self.assertTrue(s.doc)
+
+    def test_staged_pdf_failure(self):
+        out = self.root / "existing.pdf"
+        out.write_bytes(b"earlier version")
+        with self.assertRaises(OSError):
+            with staged_output(out) as tmp:
+                tmp.write_bytes(b"incomplete")
+                raise OSError("export failed")
+        self.assertEqual(out.read_bytes(), b"earlier version")
+        self.assertFalse(tmp.exists())
+
+    def test_merge_scope_and_records(self):
+        from production import merge_rows
+
+        d = self.s.doc
+        for pg in [d["master"], d["covers"][0], d["pages"][4]]:
+            pg["items"].append(text("{{Name}}", 10, 12, 64, 10))
+        original = copy.deepcopy(d)
+        rows = list(merge_rows(d, "Name\nA\nB", "Both"))
+        for i, doc in rows:
+            for pg in [doc["master"], doc["covers"][0], doc["pages"][4]]:
+                self.assertEqual(pg["items"][-1]["text"], "AB"[i - 1])
+        self.assertEqual(d, original)
+        _, cover = next(merge_rows(d, "Name\nC", "covers"))
+        self.assertIs(cover["pages"], d["pages"])
+        self.assertEqual(cover["covers"][0]["items"][-1]["text"], "C")
+
+    def test_art_cache_and_preflight(self):
+        import render
+
+        im = QImage(20, 20, QImage.Format_RGB32)
+        im.fill(Qt.red)
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        self.assertTrue(im.save(buf, "PNG"))
+        data = bytes(buf.data())
+        render._images.clear()
+        with patch.object(render, "_IMAGE_LIMIT", 100):
+            self.assertFalse(picture(data).isNull())
+            self.assertFalse(render._images)
+        d = self.s.doc
+        d["covers"][0]["items"].append(
+            box("Image", 10, 10, 0, 12, key="photo", crop=[0, 0, 100, 100])
+        )
+        self.assertTrue(
+            any("Invalid dimensions" in x for x in preflight(d, {"photo": data}))
+        )
+        save(self.path, d, {"photo": data})
+        self.assertEqual(load(self.path), (d, {"photo": data}))
+
+    def test_pdf_import_cancel_and_place(self):
+        s = self.s
+        out = self.root / "place.pdf"
+        Paint(s.doc, {}).pdf(out, s.doc["covers"])
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(out), "")):
+            with patch.object(QInputDialog, "getInt", return_value=(1, False)):
+                publishing.import_art(s)
+                self.assertFalse(s.assets)
+            with patch.object(QInputDialog, "getInt", return_value=(1, True)):
+                publishing.import_art(s)
+        out.unlink()
+        self.assertEqual(len(s.assets), 1)
+        self.assertEqual(s.page["items"][-1]["kind"], "Image")
+
+    def test_profiled_image_export(self):
+        fixture = Path(
+            os.environ.get(
+                "OMEGA_TEST_ICC", "/usr/share/color/icc/ghostscript/default_cmyk.icc"
+            )
+        )
+        if not fixture.is_file():
+            self.skipTest("Set OMEGA_TEST_ICC")
+        d = self.s.doc
+        assets = {"press.icc": fixture.read_bytes()}
+        for i, colour in enumerate([Qt.red, Qt.green]):
+            image = QImage(20, 20, QImage.Format_RGB32)
+            image.fill(colour)
+            buf = QBuffer()
+            buf.open(QIODevice.WriteOnly)
+            self.assertTrue(image.save(buf, "PNG"))
+            assets[str(i)] = bytes(buf.data())
+            d["covers"][0]["items"].append(
+                box("Image", 10 + 15 * i, 10, 10, 10, key=str(i), crop=[0, 0, 100, 100])
+            )
+        path = self.root / "photos.pdf"
+        Paint(d, assets, True).pdf(path, d["covers"])
+        with pikepdf.open(path) as pdf:
+            self.assertFalse(pdf.check_pdf_syntax())
+            images = pdf.pages[0].get_images()
+            self.assertEqual(len(images), 2)
+            for image in images.values():
+                self.assertEqual(image.ColorSpace, pikepdf.Name.DeviceCMYK)

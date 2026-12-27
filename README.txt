@@ -1,6 +1,6 @@
-OMEGA DESIGN STUDIO 1.3.1   /   Windows x64
+OMEGA DESIGN STUDIO 1.3.2   /   Windows x64
 
-Install with Omega-Design-Studio-1.3.1-x64.exe. No separate Python install is needed.
+Install with Omega-Design-Studio-1.3.2-x64.exe. No separate Python install is needed.
 Launch Omega Design Studio from Start or the desktop. Files are local. Keep all
 projects outside the installation folder. Exit the app before reinstalling.
 Windows Settings > Apps > Omega Design Studio removes the runtime.
@@ -295,3 +295,9 @@ VERSION 1.3.1   /   SAVE SAFETY AND DATES
 Opening the same project again in this workspace selects its tab. Templates still open as independent copies. Save As cannot replace another open tab. If another app changes your file, choose Save As with a new name to preserve both versions. Cancel keeps your current edits. Overwrite deliberately replaces the disk version. Recreate writes a missing file again. Recovery opens as an unsaved copy.
 
 A daily custom range can span 1 through 732 days including both dates. Check the Dates tab if the total disappears. Set the end on or after the start. Academic and financial periods must start by 9998.
+
+VERSION 1.3.2   /   PERFORMANCE AND EXPORTS
+
+Navigating pages no longer snapshots the diary. Undo uses compressed snapshots. Undoing back to the saved state clears the unsaved indicator. Recovery checks still run every 30 seconds and skip unchanged copies.
+
+PDF exports use temporary disk space while rendering and replacing the destination. Keep space free on the system drive and in the export folder. If export fails, check the error and free space before retrying. Batch personalisation now stops for missing glyphs, missing images and invalid artwork sizes.
