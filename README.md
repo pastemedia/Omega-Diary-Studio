@@ -14,7 +14,16 @@ py -3.12 -m venv .venv
 
 Choose **Browse all designs** for 18 cover themes and 42 interior layouts. Create a project, switch between Interior, Master and Cover, then save an editable .omega file. Read the [user guide](README.txt) for setup, language data, shortcuts, colour management and export options.
 
-## Version 1.2 release candidate
+## Version 1.3 release candidate
+
+Start with **Prepress → Create proof package**. Choose a screen proof for a binding trial, or load a printer CMYK profile and export a pair of PDF/X candidates. The package includes a full-size case template, numbered folding dummy, signature map, registration target, date list for dated designs and a SHA-256 manifest. Inspect preflight warnings before printing.
+
+- Compare imported calendar data against a separate approved reference under Publishing. Save missing or conflicting dates to a local review file.
+- Measure a printed dummy against the exported geometry. Attach external reports to the exact files checked. Verify the package after transferring it.
+- Use the 3D binding view to compare matte, gloss, leather and linen, three metallic foil shades, paper colours and curved open spreads. These are visual simulations.
+- Inspect every exported page with PDFium and structural checks. Separate PDF/X conformance tests and physical proof approval remain external.
+
+## Design tools
 
 - Recalculate generated contents references after page changes. Check missing and duplicate dates, margin safety and hardcover fit.
 - Use F6 for facing pages. Click the opposite page to edit it. Drag guides from the numbered margins. Use F8 for focus mode and F9 to restore the panels.
@@ -29,7 +38,17 @@ $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m unittest -v tests pro_tests studio_tests upgrade_tests
 ```
 
-Set OMEGA_TEST_ICC to a printer-supplied CMYK profile to include the PDF/X exchange test. The [Windows workflow](.github/workflows/windows.yml) assembles a bundled Python runtime, builds the NSIS installer, installs it in a disposable Windows runner and runs tests there. Check the [Actions results](../../actions) before relying on a build. A successful run publishes an unsigned installer artifact. The [signing script](sign-windows.ps1) requires a local Authenticode certificate with a private key. Keep credentials and customer projects outside this repository.
+Set OMEGA_TEST_ICC to a printer-supplied CMYK profile to include the PDF/X exchange test. CI downloads a checksum-pinned Ghostscript CMYK fixture for tests only. The [Windows workflow](.github/workflows/windows.yml) assembles a bundled Python runtime, builds the NSIS installer, installs it in a disposable Windows runner runs the test suite there and checks uninstallation. Check the [Actions results](../../actions) before relying on a build. A successful run publishes an unsigned installer artifact. The [signing script](sign-windows.ps1) requires a local Authenticode certificate with a private key. Keep credentials and customer projects outside this repository.
+
+## Signing a Windows build
+
+Run the following on the publisher's workstation. Compare the artifact with the digest shown in the successful Actions job summary. Replace the placeholders with the trusted signing certificate thumbprint and the independent build digest.
+
+```powershell
+.\sign-windows.ps1 -Installer .\Omega-Design-Studio-1.3-x64.exe -Thumbprint '<thumbprint>' -ExpectedSHA256 '<build digest>'
+```
+
+The script checks the incoming file, signs a new copy with a local Windows certificate, requests a timestamp and verifies the signed copy. The private key stays in the certificate store. Unsigned builds remain clearly labelled.
 
 ## Before production
 

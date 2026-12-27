@@ -1,6 +1,6 @@
-OMEGA DESIGN STUDIO 1.2   /   Windows x64
+OMEGA DESIGN STUDIO 1.3   /   Windows x64
 
-Install with Omega-Design-Studio-1.2-x64.exe. No separate Python install is needed.
+Install with Omega-Design-Studio-1.3-x64.exe. No separate Python install is needed.
 Launch Omega Design Studio from Start or the desktop. Files are local. Keep all
 projects outside the installation folder. Exit the app before reinstalling.
 Windows Settings > Apps > Omega Design Studio removes the runtime.
@@ -45,8 +45,49 @@ ZIP into a fresh runtime folder, then pip install --target <runtime> with
 Create ../shared/downloads, then compile installer.nsi with NSIS 3.11 using
 makensis -DRUNTIME=<absolute-runtime-path> installer.nsi (Linux host).
 
-VERSION 1.2   /   WORKSPACE AND PRINT CHECKS
-Install over version 1.1 after closing the editor and backing up projects.
+VERSION 1.3   /   PROOFING
+
+Publishing > Compare calendar sources reads a second, approved UTF-8 CSV.
+For holidays use date,name or a date column followed by language codes.
+For traditional dates provide date,label for each day in the project.
+Use ISO dates. Review missing, additional and conflicting entries. Save the
+JSON comparison with the reference checksum. It compares project data only.
+Check manually edited text on the page. The supplied dates are estimates.
+Select Off when creating a project to work exclusively from a supplied list.
+
+Output > 3D binding offers matte, woven linen, leather and gloss surfaces.
+Choose a metallic shade for Foil-tagged art, adjust the light and select a
+paper tone and background. Preview an open spread or rotate a closed book.
+Save mock-up exports a PNG up to 3200 pixels on the long side. These visual
+effects never alter the printable artwork.
+
+Prepress > Create proof package makes a new local folder. Choose a screen
+proof or a PDF/X candidate pair with an embedded printer CMYK profile.
+Use the separate named plates export for foil or other spot work.
+Review preflight.txt even after export. The package contains your design
+and can include dates and personal text. Share it only with your printer.
+
+1. Save actual press settings in Sheet imposition. Without them the trial
+   uses a calculated sheet size and a thread-sewn 16-page maximum.
+2. Print scale-and-register.pdf on both sides at 100%. Measure the square.
+3. Print fold-test.pdf at actual size on the specified parent sheet.
+   Use fold-map.csv with the sheet map and confirm reading order, grain,
+   creep, side and head direction. The dummy uses one layout per sheet.
+4. Wrap case-template.pdf around a bound sample and confirm the dimensions.
+   Use Record physical measurements to enter the measured values, reviewer
+   and a tolerance agreed with the binder. The initial value of 0.5 mm is
+   editable. This dimensional check cannot judge appearance or fold quality.
+5. Use an independent PDF/X validator for each print candidate. Archive
+   reports using Attach proof reports. The reviewer records each outcome.
+   No automated approval is inferred. The program only links the supplied
+   evidence to the file checksums. External review records are private.
+6. Verify proof package checks listed files and recorded review copies for
+   changes. Keep the original manifest separately. SHA-256 comparisons
+   detect changes but do not authenticate a reviewer. trial-record.txt
+   stays editable. Generate a new package after changes to the design.
+
+WORKSPACE AND PRINT CHECKS
+Install over 1.1 or 1.2 after closing the editor and backing up projects.
 Older daily or weekly projects with recognised date labels open as unsaved
 copies when upgraded. Check legacy calendars and save under a new name.
 
@@ -89,7 +130,7 @@ ruling accept optional comma-separated colours, one per line.
 
 Output > Preflight > Save report exports warnings. Output > Verify exported
 PDF compares a separate cover or interior PDF with the project and renders
-sample pages using PDFium. Printer ICC soft proof in CMYK and ink coverage
+every page using PDFium. Printer ICC soft proof in CMYK and ink coverage
 uses an RGB screen raster converted through the printer profile. Confirm
 colours, plate names, safe margins and the binding with physical proofs.
 PDF/X certification requires independent validation.

@@ -186,6 +186,13 @@ class Book(QWidget):
         self.elastic = False
         self.ribbon = False
         self.finishes = True
+        self.material = "Matte"
+        self.foil = "Gold"
+        self.light = 0.44
+        self.paper = "Natural"
+        self.background = "#e5e8ea"
+        self.page_cache = {}
+        self.texture_cache = {}
         self.spread = (
             max(2, studio.n // 2 * 2)
             if studio.mode.currentIndex() == 0
@@ -203,7 +210,7 @@ class Book(QWidget):
             c["spine"] or c.get("computedSpine") or len(d["pages"]) * 0.5 * c["stock"]
         )
         cover = d["covers"][0]
-        self.dpi = min(135, 30000 / cover["w"])
+        self.dpi = min(245, 68000 / max(cover["w"], cover["h"]))
         im = studio.paint.raster(cover, 1, self.dpi)
         g = cover["guides"]
         if g:
@@ -225,7 +232,7 @@ class Book(QWidget):
             )
         else:
             self.front = im
-            self.back = studio.paint.raster(d["covers"][1], 2, 110)
+            self.back = studio.paint.raster(d["covers"][1], 2, self.dpi)
             self.spine = QColor(INK)
         self.raw_front = self.front.copy()
         self.raw_back = self.back.copy()
@@ -274,9 +281,38 @@ class Book(QWidget):
                     p.drawImage(-delta, -delta, tint(QColor(255, 255, 255, 125)))
                     p.drawImage(0, 0, mask)
                 else:
-                    gloss = QLinearGradient(0, 0, im.width(), im.height() * 0.8)
+                    center = self.light * im.width()
+                    gloss = QLinearGradient(
+                        center - im.width() * 0.42,
+                        0,
+                        center + im.width() * 0.42,
+                        im.height() * 0.55,
+                    )
+                    gloss.setSpread(QGradient.ReflectSpread)
                     colors = (
-                        ["#91632f", "#f1cf7b", "#fff6c8", "#b3822c", "#ffe69e"]
+                        {
+                            "Gold": [
+                                "#89612a",
+                                "#efc869",
+                                "#fffad4",
+                                "#ad7221",
+                                "#ffdb83",
+                            ],
+                            "Silver": [
+                                "#59606f",
+                                "#ced8e5",
+                                "#ffffff",
+                                "#8894a9",
+                                "#f1f3fc",
+                            ],
+                            "Copper": [
+                                "#743a29",
+                                "#e48d69",
+                                "#ffe3cc",
+                                "#9e4835",
+                                "#ffc098",
+                            ],
+                        }[self.foil]
                         if key == "Foil"
                         else [
                             "#09ffffff",
@@ -316,6 +352,8 @@ class Book(QWidget):
             else:
                 self.front = image
                 self.back = self.finish_image(covers[1], 2)
+        for face, side in [(self.front, 1), (self.back, -1)]:
+            self.surface(face, side)
         if self.elastic:
             for im, x in [(self.front, 0.88), (self.back, 0.08)]:
                 w = im.width()
@@ -327,27 +365,141 @@ class Book(QWidget):
                 p.end()
         self.update()
 
+    def surface(self, im, side):
+        import random
+
+        w, h = im.width(), im.height()
+        qp = QPainter(im)
+        try:
+            if self.material in ("Linen", "Leather"):
+                if self.material not in self.texture_cache:
+                    rng = random.Random(3125)
+                    tile = QImage(160, 160, QImage.Format_ARGB32)
+                    tile.fill(Qt.transparent)
+                    for y in range(160):
+                        for x in range(160):
+                            if self.material == "Linen":
+                                v = (
+                                    [7, 2, -5, -3][(x + y // 13) % 4]
+                                    + [5, 1, -5, -2][(y + x // 17) % 4]
+                                    + rng.randrange(-7, 8)
+                                )
+                            else:
+                                v = (
+                                    math.sin(x * 0.45 + math.sin(y * 0.66) * 2)
+                                    * math.sin(y * 0.77)
+                                    + rng.random()
+                                    - 0.5
+                                ) * 13
+                            ink = QColor("#ffffff" if v > 0 else "#000000")
+                            ink.setAlpha(int(abs(v)))
+                            tile.setPixelColor(x, y, ink)
+                    self.texture_cache[self.material] = QPixmap.fromImage(tile)
+                qp.drawTiledPixmap(im.rect(), self.texture_cache[self.material])
+            if self.material == "Gloss":
+                center = w * self.light
+                grad = QLinearGradient(
+                    center - w * 0.45, h * 0.35, center + w * 0.45, h * 0.7
+                )
+                for pos, alpha in [(0, 0), (0.34, 12), (0.51, 67), (0.57, 18), (1, 0)]:
+                    grad.setColorAt(pos, QColor(255, 255, 255, alpha))
+                qp.fillRect(im.rect(), grad)
+            if self.studio.doc["config"]["cover"] == "Hardcover":
+                ridge = QLinearGradient(
+                    0 if side == 1 else w, 0, w * 0.09 if side == 1 else w * 0.91, 0
+                )
+                for pos, col in [
+                    (0, "#50000000"),
+                    (0.20, "#0bffffff"),
+                    (0.36, "#70000000"),
+                    (0.56, "#3affffff"),
+                    (1, "#00ffffff"),
+                ]:
+                    ridge.setColorAt(pos, QColor(col))
+                qp.fillRect(im.rect(), ridge)
+            qp.setPen(QPen(QColor(255, 255, 255, 60), max(1, w * 0.002)))
+            qp.drawRect(im.rect().adjusted(1, 1, -1, -1))
+        finally:
+            qp.end()
+
+    def save_image(self, path):
+        factor = min(4, 3200 / max(self.width(), self.height()))
+        result = QImage(
+            round(self.width() * factor),
+            round(self.height() * factor),
+            QImage.Format_RGB32,
+        )
+        result.setDevicePixelRatio(factor)
+        self.render(result)
+        result.setDevicePixelRatio(1)
+        return result.save(path, "PNG")
+
     def draw_open(self, p):
         s = self.studio
         c = s.doc["config"]
         h = min(self.height() * 0.81, self.width() * 0.44 * c["h"] / c["w"]) * self.zoom
         w = h * c["w"] / c["h"]
-        p.translate(self.width() / 2, (self.height() - h) / 2)
+        p.translate(self.width() / 2, self.height() / 2)
         for side in [-1, 1]:
             i = self.spread - 1 + (side == 1)
             pg = s.doc["pages"][i]
-            im = s.paint.raster(pg, i + 1, 26000 / max(c["w"], c["h"]))
-            area = QRectF(-w if side == -1 else 0, 0, w, h)
-            p.fillRect(area.translated(0, 9), QColor("#70818b"))
-            p.fillRect(area.translated(0, 6), QColor("#d7d6cd"))
-            p.drawImage(area, im)
-            shadow = QLinearGradient(0, 0, w * 0.2 * side, 0)
-            shadow.setColorAt(0, QColor(30, 26, 14, 110))
-            shadow.setColorAt(0.3, QColor(48, 44, 36, 25))
-            shadow.setColorAt(1, Qt.transparent)
-            p.fillRect(area, shadow)
+            if i not in self.page_cache:
+                if len(self.page_cache) >= 4:
+                    self.page_cache.clear()
+                self.page_cache[i] = s.paint.raster(
+                    pg, i + 1, 54000 / max(c["w"], c["h"])
+                )
+            im = self.page_cache[i]
+            outside = QRectF(-w if side == -1 else 0, -h / 2, w, h)
+            cover = self.back if side == -1 else self.front
+            p.fillRect(
+                outside.adjusted(-6, 0, 6, 11).translated(0, 5), cover.pixelColor(5, 5)
+            )
+            depth = 3 + int(
+                12
+                * (
+                    i / len(s.doc["pages"])
+                    if side == -1
+                    else 1 - i / len(s.doc["pages"])
+                )
+            )
+            for level in range(depth, 0, -1):
+                p.fillRect(
+                    outside.translated(0, level),
+                    QColor("#e8dfcb" if level % 2 else "#b2a998"),
+                )
+            shade = QLinearGradient(0, 0, w * side, 0)
+            for pos, a in [(0, 132), (0.035, 51), (0.16, 0), (0.62, 4), (1, 21)]:
+                shade.setColorAt(pos, QColor(42, 31, 20, a))
+            # Map the artwork onto a shallow curved leaf in narrow vertical bands.
+            pieces = 140
+            for band in range(pieces):
+                u = band / pieces
+                height = h * 0.024 * math.sin(math.pi * (u + 0.5 / pieces)) ** 0.75
+                x = outside.left() + w * u
+                dst = QRectF(x, -h / 2 - height, w / pieces + 0.42, h)
+                src = QRectF(im.width() * u, 0, im.width() / pieces + 0.45, im.height())
+                p.drawImage(dst, im, src)
+                if self.paper != "White":
+                    p.fillRect(
+                        dst, QColor(214, 165, 70, 20 if self.paper == "Natural" else 49)
+                    )
+                p.fillRect(dst, shade)
         if self.ribbon:
-            p.fillRect(QRectF(w * 0.14, 0, w * 0.042, h * 1.08), QColor("#ad3946"))
+            width = w * 0.027
+            x = w * 0.012
+            ribbon = QLinearGradient(x, 0, x + width, 0)
+            for pos, col in [
+                (0, "#641b28"),
+                (0.22, "#bc4552"),
+                (0.6, "#952936"),
+                (1, "#691222"),
+            ]:
+                ribbon.setColorAt(pos, QColor(col))
+            p.fillRect(
+                QRectF(x + 1, -h * 0.49, width + 2, h * 1.03), QColor(0, 0, 0, 45)
+            )
+            p.fillRect(QRectF(x, -h * 0.509, width, h * 1.065), ribbon)
 
     def mousePressEvent(self, e):
         self.last = e.position()
@@ -368,8 +520,23 @@ class Book(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor("#e4ebef"))
+        backdrop = QRadialGradient(
+            self.width() * 0.46,
+            self.height() * 0.32,
+            max(self.width(), self.height()) * 0.9,
+        )
+        backdrop.setColorAt(0, QColor(self.background).lighter(111))
+        backdrop.setColorAt(1, QColor(self.background).darker(115))
+        p.fillRect(self.rect(), backdrop)
         if self.opened:
+            p.save()
+            p.translate(self.width() / 2, self.height() * 0.87)
+            p.scale(self.width() * 0.55, 65)
+            shadow = QRadialGradient(QPointF(0, 0), 1)
+            shadow.setColorAt(0, QColor(0, 0, 0, 115))
+            shadow.setColorAt(1, Qt.transparent)
+            p.fillRect(QRectF(-1, -1, 2, 2), shadow)
+            p.restore()
             self.draw_open(p)
             p.end()
             return
@@ -400,7 +567,7 @@ class Book(QWidget):
         shade.setColorAt(0, QColor(22, 36, 48, 80))
         shade.setColorAt(1, QColor(22, 36, 48, 0))
         p.save()
-        p.translate(self.width() / 2, self.height() * 0.91)
+        p.translate(self.width() / 2, max(point.y() for point in pts) + 5)
         p.scale(self.width() * 0.33, 30)
         p.fillRect(QRectF(-1, -1, 2, 2), shade)
         p.restore()
@@ -429,7 +596,38 @@ class Book(QWidget):
                         radius = texture.width() * 0.05
                         clip.addRoundedRect(QRectF(texture.rect()), radius, radius)
                         p.setClipPath(clip)
-                    p.drawImage(0, 0, texture)
+                    if texture is self.front or texture is self.back:
+                        target = max(
+                            1,
+                            int(
+                                math.hypot(u.x(), u.y())
+                                * p.device().devicePixelRatioF()
+                            ),
+                        )
+                        if target < texture.width() * 0.64:
+                            mip = texture.scaledToWidth(target, Qt.SmoothTransformation)
+                            p.drawImage(QRectF(texture.rect()), mip)
+                        else:
+                            p.drawImage(0, 0, texture)
+                    else:
+                        p.drawImage(0, 0, texture)
+                    if texture is self.edge and self.paper != "White":
+                        p.fillRect(
+                            texture.rect(),
+                            QColor(206, 157, 66, 20 if self.paper == "Natural" else 55),
+                        )
+                    if texture is self.front or texture is self.back:
+                        sheen = QLinearGradient(
+                            0, 0, texture.width(), texture.height() * 0.4
+                        )
+                        gloss = 55 if self.material == "Gloss" else 14
+                        sheen.setColorAt(0, QColor(0, 0, 0, 31))
+                        sheen.setColorAt(
+                            0.5 + 0.45 * math.sin(2 * self.yaw),
+                            QColor(255, 255, 255, gloss),
+                        )
+                        sheen.setColorAt(1, QColor(0, 0, 0, 17))
+                        p.fillRect(texture.rect(), sheen)
                     if self.ribbon and texture is self.front:
                         p.setClipping(False)
                         p.fillRect(
@@ -478,6 +676,44 @@ def book_dialog(studio):
         control.toggled.connect(update)
         switches.append(control)
     l.addWidget(row(*switches))
+    materials = combo(["Matte", "Linen", "Leather", "Gloss"])
+    foil = combo(["Gold", "Silver", "Copper"])
+    paper = combo(["Natural", "White", "Cream"])
+    light = QSlider(Qt.Horizontal)
+    light.setRange(0, 100)
+    light.setValue(44)
+    light.setTracking(False)
+
+    def refresh():
+        b.material = materials.currentText()
+        b.foil = foil.currentText()
+        b.paper = paper.currentText()
+        b.light = light.value() / 100
+        b.decorate()
+
+    for ctl in (materials, foil, paper):
+        ctl.currentIndexChanged.connect(refresh)
+    light.valueChanged.connect(refresh)
+
+    def background():
+        color = QColorDialog.getColor(QColor(b.background), dialog)
+        if color.isValid():
+            b.background = color.name()
+            b.update()
+
+    l.addWidget(
+        row(
+            QLabel("Cover"),
+            materials,
+            QLabel("Foil"),
+            foil,
+            QLabel("Paper"),
+            paper,
+            QLabel("Light"),
+            light,
+            button("Backdrop…", background),
+        )
+    )
     pages = QComboBox()
     for n in range(2, len(studio.doc["pages"]), 2):
         pages.addItem(f"Pages {n} – {n+1}", n)
@@ -494,7 +730,7 @@ def book_dialog(studio):
         path = QFileDialog.getSaveFileName(
             dialog, "Save mock-up", "mockup.png", "PNG (*.png)"
         )[0]
-        if path and not b.grab().save(path, "PNG"):
+        if path and not b.save_image(path):
             QMessageBox.warning(dialog, "Preview", "Could not save image.")
 
     l.addWidget(row(pages, button("Save mock-up…", save_view)))

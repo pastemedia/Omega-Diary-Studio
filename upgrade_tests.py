@@ -242,3 +242,51 @@ class Upgrade(unittest.TestCase):
             proofing.proof_pack(d, {"press.icc": fixture.read_bytes()}, root, "PDF/X-4")
             self.assertFalse(proofing.check_pack(root))
             self.assertFalse(verify_export(root / "covers.pdf", d, "covers"))
+
+    def test_materials(self):
+        from studio_tools import Book
+        from types import SimpleNamespace
+        import tempfile
+
+        d = generate(
+            dict(defaults(), kind="Grid", theme="Terraces", count=32, cover="Hardcover")
+        )
+        s = SimpleNamespace(doc=d, paint=Paint(d, {}), mode=combo(["Interior"]), n=5)
+        book = Book(s)
+        old = copy.deepcopy(d)
+        for material in ("Linen", "Leather", "Gloss"):
+            book.material = material
+            book.decorate()
+            self.assertNotEqual(book.front, book.raw_front)
+        with tempfile.TemporaryDirectory() as tmp:
+            book.opened = True
+            path = str(Path(tmp) / "view.png")
+            self.assertTrue(book.save_image(path))
+            self.assertGreater(QImage(path).width(), 1000)
+        self.assertEqual(old, d)
+
+    def test_external_evidence(self):
+        import tempfile
+
+        d = generate(dict(defaults(), kind="Grid", count=16))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "pack"
+            proofing.proof_pack(d, {}, root)
+            f = Path(temp) / "check.txt"
+            f.write_text("Test only")
+            with self.assertRaises(ValueError):
+                proofing.attach_evidence(root, "Cover PDF/X", f, "Example", "Accepted")
+            record = proofing.attach_evidence(
+                root, "Binding", f, "Example", "Changes required"
+            )
+            self.assertFalse(proofing.check_pack(root))
+            (record / "report.txt").write_text("changed")
+            self.assertTrue(proofing.check_pack(root))
+
+    def test_physical_tolerance(self):
+        rows = proofing.evaluate_measurements(
+            {"width": 100, "offset": 0}, {"width": 99.6, "offset": 0.7}, 0.4
+        )
+        self.assertEqual([r["withinTolerance"] for r in rows], [True, False])
+        with self.assertRaises(ValueError):
+            proofing.evaluate_measurements({"width": 100}, {"width": -1}, 0.5)

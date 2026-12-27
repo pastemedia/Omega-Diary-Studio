@@ -342,10 +342,29 @@ Reviewer __________________   Date __________   Result __________________
 """,
             encoding="utf8",
         )
+        targets = {
+            "Scale X": 100,
+            "Scale Y": 100,
+            "Register offset": 0,
+            "Trim width": c["w"],
+            "Trim height": c["h"],
+        }
+        if spine:
+            targets["Bound spine"] = round(spine[3] - spine[2], 4)
+        if c["cover"] == "Hardcover":
+            targets.update(
+                {
+                    "Board width": c["boardW"],
+                    "Board height": c["boardH"],
+                    "Hinge": c["hinge"],
+                    "Turn-in": c["turn"],
+                }
+            )
         manifest = dict(
             version=1,
+            targetsMM=targets,
             standard=standard,
-            externalReview="Pending",
+            externalReview="See separate review records, if supplied",
             warnings=len(issues),
             sha256={
                 p.name: digest(p)
@@ -434,4 +453,236 @@ def check_pack(root):
             or digest(path) != value
         ):
             errors.append("Changed or missing • " + name)
+    reviews = root / "reviews"
+    if reviews.is_symlink():
+        raise ValueError("Invalid review directory")
+    if reviews.exists():
+        for sub in reviews.iterdir():
+            if (
+                sub.is_symlink()
+                or not sub.is_dir()
+                or not (sub / "record.json").is_file()
+            ):
+                errors.append("Invalid review record • " + sub.name)
+                continue
+            record = json.loads((sub / "record.json").read_text("utf8"))
+            if record.get("manifestSHA256") != digest(root / "manifest.json"):
+                errors.append("Review manifest changed • " + sub.name)
+            name = record["report"]
+            report = sub / name
+            if (
+                name != report.name
+                or report.is_symlink()
+                or not report.is_file()
+                or digest(report) != record["reportSHA256"]
+            ):
+                errors.append("Review report changed • " + sub.name)
+            if any(files.get(k) != v for k, v in record["files"].items()):
+                errors.append("Review refers to different files • " + sub.name)
     return errors
+
+
+def attach_evidence(root, kind, report, reviewer, result):
+    """Archive independent evidence without claiming automatic certification."""
+    errors = check_pack(root)
+    if errors:
+        raise ValueError(errors[0])
+    manifest = json.loads((root / "manifest.json").read_text("utf8"))
+    subjects = {
+        "Binding": [
+            "fold-test.pdf",
+            "case-template.pdf",
+            "scale-and-register.pdf",
+            "fold-map.csv",
+        ],
+        "Calendar": ["dates.csv"],
+        "Interior PDF/X": ["pages.pdf"],
+        "Cover PDF/X": ["covers.pdf"],
+    }
+    files = subjects[kind]
+    if any(name not in manifest["sha256"] for name in files):
+        raise ValueError("This proof package does not contain the selected subject.")
+    if result not in ("Accepted", "Changes required") or not reviewer.strip():
+        raise ValueError("Enter reviewer and result.")
+    ext = report.suffix.lower()
+    if (
+        ext not in (".pdf", ".json", ".txt", ".xml")
+        or not report.is_file()
+        or not report.stat().st_size
+    ):
+        raise ValueError("Choose a nonempty report.")
+    folder = root / "reviews"
+    if folder.is_symlink():
+        raise ValueError("Invalid review directory")
+    folder.mkdir(exist_ok=True)
+    stamp = dt.datetime.now(dt.timezone.utc)
+    name = stamp.strftime("%Y%m%dT%H%M%S%f")
+    with tempfile.TemporaryDirectory(dir=folder) as td:
+        stage = Path(td) / "record"
+        stage.mkdir()
+        target = stage / ("report" + ext)
+        shutil.copyfile(report, target)
+        record = dict(
+            subject=kind,
+            reviewer=reviewer.strip(),
+            reportedResult=result,
+            recordedUTC=stamp.isoformat(),
+            report=target.name,
+            reportSHA256=digest(target),
+            manifestSHA256=digest(root / "manifest.json"),
+            files={k: manifest["sha256"][k] for k in files},
+        )
+        (stage / "record.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf8"
+        )
+        stage.rename(folder / name)
+    return folder / name
+
+
+def attach_dialog(s):
+    folder = QFileDialog.getExistingDirectory(s, "Select a proof package")
+    if not folder:
+        return
+    kind, ok = QInputDialog.getItem(
+        s,
+        "Record independent review",
+        "Report covers",
+        ["Binding", "Calendar", "Interior PDF/X", "Cover PDF/X"],
+        0,
+        False,
+    )
+    if not ok:
+        return
+    report = QFileDialog.getOpenFileName(
+        s, "Select external report", "", "Review (*.pdf *.txt *.json *.xml)"
+    )[0]
+    if not report:
+        return
+    reviewer, ok = QInputDialog.getText(s, "Review", "Reviewer or testing organisation")
+    if not ok:
+        return
+    result, ok = QInputDialog.getItem(
+        s,
+        "Review",
+        "Result stated in the report",
+        ["Changes required", "Accepted"],
+        0,
+        False,
+    )
+    if not ok:
+        return
+    dest = attach_evidence(Path(folder), kind, Path(report), reviewer, result)
+    QMessageBox.information(
+        s, "Review saved", "Report archived with document checksums in " + str(dest)
+    )
+
+
+def evaluate_measurements(targets, measurements, tolerance):
+    import math
+
+    if tolerance <= 0 or not math.isfinite(tolerance):
+        raise ValueError("Enter a positive tolerance.")
+    rows = []
+    for label, target in targets.items():
+        measured = measurements[label]
+        if not math.isfinite(measured) or measured < 0 or (target > 0 and not measured):
+            raise ValueError("Measure " + label + " before saving the review.")
+        diff = round(measured - target, 4)
+        rows.append(
+            dict(
+                label=label,
+                expected=target,
+                measured=measured,
+                delta=diff,
+                withinTolerance=abs(diff) <= tolerance,
+            )
+        )
+    return rows
+
+
+def measure_dialog(s):
+    root = QFileDialog.getExistingDirectory(
+        s, "Choose the proof package used for the printed sample"
+    )
+    if not root:
+        return
+    root = Path(root)
+    if check_pack(root):
+        raise ValueError("Proof files have changed. Check package integrity first.")
+    manifest = json.loads((root / "manifest.json").read_text("utf8"))
+    targets = manifest.get("targetsMM")
+    if not targets:
+        raise ValueError(
+            "This proof predates measurement records. Create a new proof package."
+        )
+    dialog = QDialog(s)
+    dialog.setWindowTitle("Physical proof • measured dimensions")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(
+        QLabel("Enter measurements from the printed and bound sample in mm.")
+    )
+    table = QTableWidget(len(targets), 4)
+    table.setHorizontalHeaderLabels(["Check", "Expected", "Measured", "Deviation"])
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    table.setMinimumSize(640, 270)
+    layout.addWidget(table)
+    controls = {}
+    for i, (label, target) in enumerate(targets.items()):
+        table.setItem(i, 0, QTableWidgetItem(label))
+        table.setItem(i, 1, QTableWidgetItem(f"{target:.3f}"))
+        field = num(-1, -1, 5000, 3)
+        field.setSpecialValueText("Enter value")
+        table.setCellWidget(i, 2, field)
+        controls[label] = field
+    reviewer = QLineEdit()
+    tolerance = num(0.5, 0.001, 50, 3)
+    layout.addWidget(
+        row(QLabel("Agreed tolerance ± mm"), tolerance, QLabel("Reviewer"), reviewer)
+    )
+
+    def show():
+        for i, (label, field) in enumerate(controls.items()):
+            delta = round(field.value() - targets[label], 4)
+            item = QTableWidgetItem("—" if field.value() < 0 else f"{delta:+.3f}")
+            if field.value() >= 0:
+                item.setBackground(
+                    QColor("#ffe5d3" if abs(delta) > tolerance.value() else "#d4f1e2")
+                )
+            table.setItem(i, 3, item)
+
+    for field in [*controls.values(), tolerance]:
+        field.valueChanged.connect(show)
+    show()
+
+    def save():
+        try:
+            rows = evaluate_measurements(
+                targets, {k: f.value() for k, f in controls.items()}, tolerance.value()
+            )
+            outcome = (
+                "Accepted"
+                if all(r["withinTolerance"] for r in rows)
+                else "Changes required"
+            )
+            with tempfile.TemporaryDirectory() as t:
+                f = Path(t) / "trial.json"
+                f.write_text(
+                    json.dumps(
+                        dict(unit="mm", tolerance=tolerance.value(), checks=rows),
+                        indent=2,
+                    ),
+                    encoding="utf8",
+                )
+                attach_evidence(root, "Binding", f, reviewer.text(), outcome)
+            QMessageBox.information(
+                dialog, "Measurement record", outcome + " • dimensional checks only"
+            )
+            dialog.accept()
+        except Exception as e:
+            QMessageBox.warning(dialog, "Measurement", str(e))
+
+    layout.addWidget(
+        row(button("Cancel", dialog.reject), button("Record measurements", save))
+    )
+    dialog.exec()

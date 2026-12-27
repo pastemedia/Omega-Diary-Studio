@@ -571,6 +571,12 @@ def preflight(d, assets, mode="Both"):
             validate_sections(d)
         except ValueError as e:
             warnings.add(str(e))
+    if c["kind"] in KINDS[:6] and c.get("region") == "MN":
+        warnings.add(
+            "Manipur dates include estimates • compare with the official notice"
+        )
+    if c.get("traditional"):
+        warnings.add("Confirm traditional dates against the approved source")
     if c["bleed"] < 3:
         warnings.add("Bleed below 3 mm")
     if "press.icc" not in assets:
@@ -772,8 +778,18 @@ def verify_export(path, d, part):
         issues.extend(pdf.check_pdf_syntax())
         if len(pdf.pages) != len(expected):
             issues.append(f"Expected {len(expected)} pages, found {len(pdf.pages)}")
-        if not pdf.Root.get("/OutputIntents"):
+        intents = pdf.Root.get("/OutputIntents")
+        if not intents:
             issues.append("No output intent • check printer ICC")
+        elif not any(
+            str(intent.get("/S")) == "/GTS_PDFX"
+            and intent.get("/DestOutputProfile", {}).get("/N") == 4
+            for intent in intents
+        ):
+            issues.append("Missing CMYK PDF/X output profile")
+        if pdf.is_encrypted:
+            issues.append("Encrypted PDF")
+
         for i, (page, design) in enumerate(zip(pdf.pages, expected), 1):
             w, h = size(d["config"], design)
             for key, extra in [("/TrimBox", 0), ("/BleedBox", d["config"]["bleed"])]:
@@ -783,6 +799,21 @@ def verify_export(path, d, part):
                     for j, extent in enumerate((w, h))
                 ):
                     issues.append(f"Page {i} • wrong or missing {key}")
+            for image in page.get_images().values():
+                if str(image.get("/ColorSpace")) == "/DeviceRGB":
+                    issues.append(f"Page {i} • RGB image")
+            if "/TrimBox" in page.obj and "/BleedBox" in page.obj:
+                trim, bleed, media = page.TrimBox, page.BleedBox, page.MediaBox
+                for j, sign in enumerate([1, 1, -1, -1]):
+                    if (
+                        sign * float(bleed[j] - media[j]) < -0.01
+                        or abs(
+                            sign * float(trim[j] - bleed[j]) / PT - d["config"]["bleed"]
+                        )
+                        > 0.05
+                    ):
+                        issues.append(f"Page {i} • misplaced bleed or trim box")
+                        break
             for face in page.Resources.get("/Font", {}).values():
                 desc = face.get("/DescendantFonts", [face])[0].get(
                     "/FontDescriptor", {}
@@ -793,7 +824,7 @@ def verify_export(path, d, part):
                     issues.append(f"Page {i} • check embedding {face.get('/BaseFont')}")
     reader = pdfium.PdfDocument(str(path))
     try:
-        for n in {0, len(reader) // 2, len(reader) - 1}:
+        for n in range(len(reader)):
             page = reader[n]
             try:
                 bitmap = page.render(scale=min(0.5, 1000 / max(page.get_size())))

@@ -677,6 +677,14 @@ class Studio(QMainWindow):
         action(
             publish, "Compare calendar sources…", lambda: invoke(proofing.audit_dialog)
         )
+        action(
+            production, "Attach proof reports…", lambda: invoke(proofing.attach_dialog)
+        )
+        action(
+            production,
+            "Record physical measurements…",
+            lambda: invoke(proofing.measure_dialog),
+        )
         action(production, "Assign ink or finish…", lambda: invoke(inks.assign))
         action(production, "Named separations PDF…", lambda: invoke(inks.export))
         action(production, "CMYK and ink coverage…", lambda: invoke(inks.channels))
@@ -1791,7 +1799,7 @@ class Studio(QMainWindow):
             (
                 "\n".join(issues[:15])
                 if issues
-                else "Page count, boxes, font resources and sample rendering passed. Independent PDF/X certification is still required."
+                else "Page count, boxes, font resources and all-page rendering passed. Independent PDF/X certification is still required."
             ),
         )
 
